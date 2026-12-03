@@ -113,8 +113,9 @@
    1. CONSTANTES E CONFIGURAÇÃO
    ============================================================ */
 const TILE = 16;                 // tamanho do tile em pixels
-const VIEW_W = 256;              // largura da tela interna (NES)
+const VIEW_W = 256;              // largura base da tela interna (NES)
 const VIEW_H = 240;              // altura da tela interna (NES)
+const view = { w: VIEW_W, h: VIEW_H }; // largura real dinâmica (preenche 100% da tela)
 const FPS = 60;                  // timestep fixo
 const STEP = 1 / FPS;
 
@@ -289,8 +290,8 @@ function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch 
 /* ============================================================
    Canvas: resolução interna 256×240 escalada com letterbox
    ============================================================ */
-const screenCv = document.createElement('canvas');   // tela interna 256×240
-screenCv.width = VIEW_W; screenCv.height = VIEW_H;
+const screenCv = document.createElement('canvas');   // tela interna (largura dinâmica)
+screenCv.width = view.w; screenCv.height = VIEW_H;
 const ctx = screenCv.getContext('2d');
 const dispCv = gameCanvas;                            // canvas visível
 const dctx = dispCv.getContext('2d');
@@ -298,8 +299,11 @@ const dctx = dispCv.getContext('2d');
 function resize() {
   const w = innerWidth, h = innerHeight;
   const dpr = Math.min(window.devicePixelRatio || 1, 2); // limita DPR a 2
-  const scale = Math.min(w / VIEW_W, h / VIEW_H);        // mantém proporção
-  const cw = Math.round(VIEW_W * scale), ch = Math.round(VIEW_H * scale);
+  // largura interna acompanha a proporção da tela -> nenhuma barra lateral
+  view.w = Math.max(VIEW_W, Math.min(640, Math.round((w / h) * VIEW_H)));
+  const scale = Math.min(w / view.w, h / VIEW_H);        // mantém proporção
+  const cw = Math.round(view.w * scale), ch = Math.round(VIEW_H * scale);
+  screenCv.width = view.w; screenCv.height = VIEW_H;
   dispCv.style.width = cw + 'px';
   dispCv.style.height = ch + 'px';
   dispCv.style.left = Math.floor((w - cw) / 2) + 'px';
@@ -539,7 +543,7 @@ function drawText(g, str, x, y, color, scale) {
 }
 function textW(str, scale) { return str.length * 6 * (scale || 1); }
 function drawTextCenter(g, str, y, color, scale) {
-  drawText(g, str, Math.round((VIEW_W - textW(str, scale)) / 2), y, color, scale);
+  drawText(g, str, Math.round((view.w - textW(str, scale)) / 2), y, color, scale);
 }
 
 // ---- Construtor de sprites ----
@@ -1042,22 +1046,187 @@ function isSolid(id) { return id >= 1 && id <= 8; }
 // # chão | B tijolo | ? moeda | M power-up | S estrela | U 1-up
 // X bloco sólido | o moeda | P cano | V cano com planta
 // g goomba | k koopa | F mastro | C castelo
-const LEVEL_MAP = [
-"                                                                                                                                                                                                                                ",
-"                                                                                                                                                                                                                                ",
-"                                                                                                                                                                                              F                                 ",
-"                                                                                                                                                                                                                                ",
-"                                                                                            o o o                      o o  o o                                                         X                                       ",
-"                      ?                                                                    BBBB?BBB                   BBBBBMBBBB                                                       XX                                       ",
-"                                                                                                                                                                                      XXX                                       ",
-"                                                                                                                                                                                     XXXX                                       ",
-"                                                                        ooo                                                                              o o       o o              XXXXX           C                           ",
-"                ?   B?BMB                     V          V              B?B                   ?         S  ?  U         ?                   B?B        X    X      ? ?             XXXXXX                                       ",
-"                                      P                                                                                                               XX    XX                    XXXXXXX                                       ",
-"                            P                                                                                                                        XXX    XXX                  XXXXXXXX                                       ",
-"                       g                 g          g         g                gg                   k           g g                    k         g  XXXX    XXXX        g g     XXXXXXXXX                                       ",
-"#####################################################################  ###############   ################################################################   ####################################################################",
-"#####################################################################  ###############   ################################################################   ####################################################################",
+const LEVELS = [
+  // ---- FASE 1 ----
+  [
+    "                                                                                                                                                                                      ",
+    "                                                                                                                                                                                      ",
+    "                                                                                                                                                      F                               ",
+    "                                                                                                                                                                                      ",
+    "                                                                                                                                                                                      ",
+    "                                                                                                                                                                                      ",
+    "                                                                                                                                                                                      ",
+    "                                                                                                                                                                                      ",
+    "                                                                                                                                                              C                       ",
+    "                               M                                                                                     BBB?B        ?            X                                      ",
+    "                                                                    oooooo                                                                    XX                                      ",
+    "                                                                             P         P                                                     XXX                                      ",
+    "              k       g       g           g              g  g                                                                               XXXX                                      ",
+    "#####################################  #############  ################################################################################################################################",
+    "#####################################  #############  ################################################################################################################################"
+  ],
+  // ---- FASE 2 ----
+  [
+    "                                                                                                                                                                                            ",
+    "                                                                                                                                                                                            ",
+    "                                                                                                                                                             F                              ",
+    "                                                                                                                                                                                            ",
+    "                                                                                                                                                                                            ",
+    "                                                                                                                                                                                            ",
+    "                                                                                                                                                                                            ",
+    "                                                                                                                                                                                            ",
+    "                                                          oooooo                                                                                      X              C                      ",
+    "                                                 SMBBB    BBBBBB                                ?         ?         ?                                XX                                     ",
+    "                     P                                                                                                                              XXX                                     ",
+    "                            V                                     P      P                                                                         XXXX                                     ",
+    "              k         g       g       g  g    g  g    g                                                                                         XXXXX                                     ",
+    "###################################################################################################################################  #######################################################",
+    "###################################################################################################################################  #######################################################"
+  ],
+  // ---- FASE 3 ----
+  [
+    "                                                                                                                                                                                                  ",
+    "                                                                                                                                                                                                  ",
+    "                                                                                                                                                                   F                              ",
+    "                                                                                                                                                                                                  ",
+    "                                                                                                                                                                                                  ",
+    "                                                                                                  BB BB                                                                                           ",
+    "                                                                                                                                                                                                  ",
+    "                                                                                                                                                                                                  ",
+    "                                                                  ooooo                                                                                     X              C                      ",
+    "                 M                                                                                  S                                                      XX                                     ",
+    "                                                                         P                                                                  X  X          XXX                                     ",
+    "                      V        P                                                                          P         P                      XX  XX        XXXX                                     ",
+    "              g          k        g       g              g       g          g  g    g                                                     XXX  XXX      XXXXX                                     ",
+    "####################################################  #######################################################################################  ###################################################",
+    "####################################################  #######################################################################################  ###################################################"
+  ],
+  // ---- FASE 4 ----
+  [
+    "                                                                                                                                                                                                        ",
+    "                                                                                                                                                                                                        ",
+    "                                                                                                                                                                          F                             ",
+    "                                                                                                                                                                                                        ",
+    "                                                                                                                                                                                                        ",
+    "                                                                   BB?BB                                                                                                                                ",
+    "                                                                                                                                                                                                        ",
+    "                                                                                                                                                                   X                                    ",
+    "                                                                                                                                                                  XX              C                     ",
+    "                   P                                              BMBB?BBB                                                                                       XXX                                    ",
+    "            P                       V                                       P                           XX                                                      XXXX                                    ",
+    "                                           P                                       P                   XXXX                             XX               V     XXXXX                                    ",
+    "               g       k       g  g    g       k       g       g  g    k                              XXXXXX                           XXXX                   XXXXXX                                    ",
+    "#########################################################################################################################  #############################################################################",
+    "#########################################################################################################################  #############################################################################"
+  ],
+  // ---- FASE 5 ----
+  [
+    "                                                                                                                                                                                                              ",
+    "                                                                                                                                                                                                              ",
+    "                                                                                                                                                                                F                             ",
+    "                                                                                                                                                                                                              ",
+    "                                                                                                                                                                                                              ",
+    "                                                                                                      BBBBB                                                                                                   ",
+    "                                                                                                                                                                                                              ",
+    "                                                                                                                                                                         X                                    ",
+    "                                                                                                                                                                        XX              C                     ",
+    "                                                                                                     BMBBBBBB                                      S                   XXX                                    ",
+    "            P                              V       P                            V                                                                                     XXXX                                    ",
+    "                                                            V                                                                                                        XXXXX                                    ",
+    "               g       k       g       g  g    g       g       g       g           g       k       g                                                                XXXXXX                                    ",
+    "###############################################################################################################   ##############   ####################  #####################################################",
+    "###############################################################################################################   ##############   ####################  #####################################################"
+  ],
+  // ---- FASE 6 ----
+  [
+    "                                                                                                                                                                                                                    ",
+    "                                                                                                                                                                                                                    ",
+    "                                                                                                                                                                                       F                            ",
+    "                                                                                                                                                                                                                    ",
+    "                                                                                                                                                                                                                    ",
+    "                                                                                                                                                                                                                    ",
+    "                                                                                                                                                                                X                                   ",
+    "                                                                                                                                                                               XX                                   ",
+    "                                                                                                                                                                              XXX              C                    ",
+    "            P                                           XX                                                                                     M                             XXXX                                   ",
+    "                                                       XXXX                                        V         P                                         X   X                XXXXX                                   ",
+    "                               V                      XXXXXX                              P                                                           XX   XX              XXXXXX                                   ",
+    "               k       g          g       g       g  XXXXXXXX g  g    g          g           g        g  g      g  g                                 XXX   XXX            XXXXXXX                                   ",
+    "##########################################################################  ############################################################################   #########################################################",
+    "##########################################################################  ############################################################################   #########################################################"
+  ],
+  // ---- FASE 7 ----
+  [
+    "                                                                                                                                                                                                                          ",
+    "                                                                                                                                                                                                                          ",
+    "                                                                                                                                                                                             F                            ",
+    "                                                                                                                                                                                                                          ",
+    "                                                                                                                                                                                                                          ",
+    "                                                                                                                            BB BB                                                                                         ",
+    "                                                                                                                                                                                      X                                   ",
+    "                                                                                                                                                                                     XX                                   ",
+    "                                               oooooo                                                                                                                               XXX              C                    ",
+    "                            V                  BBBBBB                                         V                               M           ?           U      P                     XXXX                                   ",
+    "                                                        V                                                                                                                         XXXXX                                   ",
+    "                                                                  P                                  V                                                                           XXXXXX                                   ",
+    "                 k       k       k       g       g         g         g       g       g           g  g    g       k       g                                                      XXXXXXX                                   ",
+    "############  ############################################################################################################################################################################################################",
+    "############  ############################################################################################################################################################################################################"
+  ],
+  // ---- FASE 8 ----
+  [
+    "                                                                                                                                                                                                                                ",
+    "                                                                                                                                                                                                                                ",
+    "                                                                                                                                                                                                    F                           ",
+    "                                                                                                                                                                                                                                ",
+    "                                                                                                                                                                                                                                ",
+    "                            BB BB                                                                                                                                  BB BB                     X                                  ",
+    "                                                                                                                                                                                            XX                                  ",
+    "                                                                                                                                                                                           XXX                                  ",
+    "                                                                                                                 oooo                            oooooo  oooooo                           XXXX              C                   ",
+    "                              M                 V              P                         S                       BBBB                            BBBBBB              ?                   XXXXX                                  ",
+    "                                                                                                                                                                          P             XXXXXX                                  ",
+    "                                                       P                                                                                                                               XXXXXXX                                  ",
+    "                  k       g       g       g        g  g    g       g       g       g       g  g        g       g              g  g                                                    XXXXXXXX                                  ",
+    "############   #################################################################################   #####################   #####################################################################################################",
+    "############   #################################################################################   #####################   #####################################################################################################"
+  ],
+  // ---- FASE 9 ----
+  [
+    "                                                                                                                                                                                                                                      ",
+    "                                                                                                                                                                                                                                      ",
+    "                                                                                                                                                                                                          F                           ",
+    "                                                                                                                                                                                                                                      ",
+    "                                                                                                                                                                                                                                      ",
+    "             BBB                                                                                              BBBB                   BBB                                                           X                                  ",
+    "                                                                                                                                                                                                  XX                                  ",
+    "                                                                                                                                                                                                 XXX                                  ",
+    "                               oooooo                         oooooo                                                                                                                            XXXX              C                   ",
+    "            BBM?B        ?     BBBBBB     XX                  BBBBBB                      V                  BBBB?B                 BBU?B  P                                        XX         XXXXX                                  ",
+    "                                         XXXX                                                                                                                V                     XXXX       XXXXXX                                  ",
+    "                                        XXXXXX                                                                                                      V                             XXXXXX     XXXXXXX                                  ",
+    "              g       g       g  g     XXXXXXXX g       k       g  g         g  g    g       g       g  g    k             g       g  g                                          XXXXXXX    XXXXXXXX                                  ",
+    "#######################################################################   ############################################  ##############################################################################################################",
+    "#######################################################################   ############################################  ##############################################################################################################"
+  ],
+  // ---- FASE 10 ----
+  [
+    "                                                                                                                                                                                                                                            ",
+    "                                                                                                                                                                                                                                            ",
+    "                                                                                                                                                                                                                F                           ",
+    "                                                                                                                                                                                                                                            ",
+    "                                                                                                                                                                                                                                            ",
+    "             BB?BB                BB?                                                                                                                                                                    X                                  ",
+    "                                                                                                                                                                                                        XX                                  ",
+    "                                                                                                                                                                                                       XXX                                  ",
+    "                                                                                                                                                                                                      XXXX              C                   ",
+    "            BBB?MBB              BBUBB                                       V                             V                                                      B?BBBBBB                           XXXXX                                  ",
+    "                                         oooooo                                       P                              P                                                                       V      XXXXXX                                  ",
+    "                                                                    P                                                        V                                                                     XXXXXXX                                  ",
+    "              g       g  g    g       k       g          k       k       g  g    g       g       g       k       k       k       g  g                                                             XXXXXXXX                                  ",
+    "##################################################   #############################################################################################  #########################   ############################################################",
+    "##################################################   #############################################################################################  #########################   ############################################################"
+  ],
 ];
 
 
@@ -1088,7 +1257,10 @@ function setTile(tx, ty, id) {
 }
 
 function parseLevel() {
-  const rows = LEVEL_MAP;
+  const rows = LEVELS[game.world - 1];
+  pendingPipeRows = [];
+  pendingPipeRight = [];
+  setLater = [];
   level.h = rows.length;
   level.w = rows[0].length;
   level.tiles = [];
@@ -1169,7 +1341,8 @@ function buildDecor() {
    6. ESTADO DO JOGO E ENTIDADES
    ============================================================ */
 const game = {
-  state: 'title',   // title | play | pause | dying | clear | over
+  state: 'title',   // title | intro | play | pause | dying | clear | over | victory
+  world: 1,         // fase atual (1 a 10)
   frame: 0,
   score: 0, topScore: 0, coins: 0, lives: START_LIVES,
   stateTimer: 0,
@@ -1178,6 +1351,7 @@ const game = {
 let player = null;
 let enemies = [], items = [], fireballs = [], particles = [], popups = [];
 let clearSeq = null;   // roteiro da fase concluída
+let keepPower = null;  // preserva big/fire entre fases
 
 function makeHeroSet(mats, swap) {
   const o = {};
@@ -1203,7 +1377,7 @@ function buildSprites() {
     b: makeHeroSet(HERO_MATS.b),
     bf: makeHeroSet(HERO_MATS.b, FIRE_SWAP)
   };
-  SPR.goomba = [makeSprite(GOOMBA), makeSprite(GOOMBA.slice().reverse().map(r => r.split('').reverse().join('')))];
+  SPR.goomba = [makeSprite(GOOMBA), makeSprite(GOOMBA.map(r => r.split('').reverse().join('')))];
   SPR.goombaFlat = makeSprite(GOOMBA_FLAT);
   SPR.koopa = [makeSprite(KOOPA_1), makeSprite(KOOPA_2)];
   SPR.shell = makeSprite(SHELL);
@@ -1253,14 +1427,20 @@ function resetLevel() {
     coyote: 0, jbuf: 0, invuln: 0, star: 0,
     animT: 0, skidding: false, growT: 0, fireCd: 0, hidden: false
   };
+  if (keepPower) {
+    player.big = keepPower.big; player.fire = keepPower.fire;
+    if (player.big) { player.y = 13 * TILE - 26; player.h = 26; }
+    keepPower = null;
+  }
   game.camX = 0;
   clearSeq = null;
 }
 function startGame() {
   game.score = 0; game.coins = 0; game.lives = START_LIVES;
+  game.world = 1; keepPower = null;
   resetLevel();
-  game.state = 'play';
-  audio.playMusic('over');
+  game.state = 'intro'; game.stateTimer = 0;
+  audio.stopMusic();
 }
 
 /* ============================================================
@@ -1451,7 +1631,7 @@ function collectCoinTiles(p) {
 }
 
 function updateCamera() {
-  const maxCam = level.w * TILE - VIEW_W;
+  const maxCam = level.w * TILE - view.w;
   const target = player.x - 100;
   if (target > game.camX) game.camX = Math.min(target, maxCam);
   if (game.camX < 0) game.camX = 0;
@@ -1478,10 +1658,10 @@ function updateDying() {
     game.lives--;
     if (game.lives <= 0) { game.state = 'over'; game.stateTimer = 0; audio.stopMusic(); }
     else {
-      const hurry = level.hurry;
+      keepPower = null;
       resetLevel();
-      game.state = 'play';
-      audio.playMusic('over', hurry ? 1.35 : 1);
+      game.state = 'intro'; game.stateTimer = 0;
+      audio.stopMusic();
     }
   }
 }
@@ -1527,7 +1707,17 @@ function updateClear() {
         t: 0, color: ['#fcfcfc', '#f8d800', '#f87858'][c.fw % 3]
       });
     }
-    if (c.t > 420) { game.state = 'title'; audio.stopMusic(); }
+    if (c.t > 420) {
+      game.world++;
+      if (game.world > 10) {
+        game.state = 'victory'; game.stateTimer = 0;
+        audio.stopMusic(); audio.sfx.oneup();
+      } else {
+        keepPower = { big: player.big, fire: player.fire };
+        resetLevel();
+        game.state = 'intro'; game.stateTimer = 0;
+      }
+    }
   }
   updateCamera();
   updateParticles();
@@ -1537,7 +1727,7 @@ function updateClear() {
 function updateEnemies() {
   for (const e of enemies) {
     if (!e.active) {
-      if (e.x < game.camX + VIEW_W + 32) e.active = true;
+      if (e.x < game.camX + view.w + 32) e.active = true;
       else continue;
     }
     e.t++;
@@ -1644,7 +1834,7 @@ function updateFireballs() {
     const r = moveEntityY(f);
     if (r === 1) f.vy = -EPHYS.fireBounce;
     else if (r === -1) f.vy = 1;
-    if (f.x < game.camX - 16 || f.x > game.camX + VIEW_W + 16 || f.y > VIEW_H + 16 || f.t > 240) f.remove = true;
+    if (f.x < game.camX - 16 || f.x > game.camX + view.w + 16 || f.y > VIEW_H + 16 || f.t > 240) f.remove = true;
   }
   fireballs = fireballs.filter(f => !f.remove);
 }
@@ -1818,7 +2008,7 @@ function drawHill(g, x, big) {
 }
 function drawPipe(g, cam, p) {
   const px = p.tx * TILE - cam, py = p.ty * TILE, hpx = p.h * TILE;
-  if (px < -40 || px > VIEW_W + 40) return;
+  if (px < -40 || px > view.w + 40) return;
   g.fillStyle = PAL.black;
   g.fillRect(px - 1, py, 34, hpx);
   g.fillStyle = PAL.pipe1;
@@ -1843,7 +2033,7 @@ function drawPipe(g, cam, p) {
 function drawCastle(g, cam) {
   if (!level.castle) return;
   const px = level.castle.tx * TILE - cam, py = level.castle.ty * TILE;
-  if (px < -100 || px > VIEW_W) return;
+  if (px < -100 || px > view.w) return;
   const c = PAL.castle, d = PAL.castleD, k = PAL.black;
   g.fillStyle = c;
   g.fillRect(px, py + 16, 80, 64);            // corpo
@@ -1864,7 +2054,7 @@ function drawFlag(g, cam) {
   if (!level.flag) return;
   const f = level.flag;
   const fx = f.tx * TILE + 7 - cam;
-  if (fx < -20 || fx > VIEW_W + 20) return;
+  if (fx < -20 || fx > view.w + 20) return;
   const topY = f.topTy * TILE;
   const botY = f.baseTy * TILE + 16;
   g.fillStyle = PAL.pole;
@@ -1910,7 +2100,7 @@ function drawEnemies(g, cam) {
   for (const e of enemies) {
     if (e.type === 'plant') continue;   // desenhada antes dos canos
     const ex = e.x - cam;
-    if (ex < -24 || ex > VIEW_W + 24) continue;
+    if (ex < -24 || ex > view.w + 24) continue;
     if (e.type === 'goomba') {
       if (e.state === 'flat') drawSprite(g, SPR.goombaFlat, ex - 1, e.y + e.h - 8);
       else {
@@ -1941,7 +2131,7 @@ function drawPlants(g, cam) {
 function drawItems(g, cam) {
   for (const it of items) {
     const ix = it.x - cam;
-    if (ix < -24 || ix > VIEW_W + 24) continue;
+    if (ix < -24 || ix > view.w + 24) continue;
     const spr = it.kind === 'mushroom' ? SPR.mushroom
       : it.kind === '1up' ? SPR.oneup
       : it.kind === 'flower' ? SPR.flower : SPR.star;
@@ -1960,7 +2150,7 @@ function drawFireballs(g, cam) {
 function drawPlayer(g, cam) {
   const p = player;
   if (!p || p.hidden) return;
-  if (p.invuln > 0 && game.state === 'play' && (game.frame % 4) < 2) return;
+  if (p.invuln > 0 && game.state === 'play' && (game.frame % 4) === 0) return;
   const set = game.state === 'dying' ? SPR.hero.s : heroSet();
   let spr;
   if (game.state === 'dying') spr = set.dead;
@@ -1999,18 +2189,18 @@ function drawParticles(g, cam) {
 function drawWorld(g) {
   const cam = Math.floor(game.camX);
   g.fillStyle = PAL.sky;
-  g.fillRect(0, 0, VIEW_W, VIEW_H);
+  g.fillRect(0, 0, view.w, VIEW_H);
   for (const cl of decor.clouds) {
     const cx = cl.x - cam * 0.5;
-    if (cx > -60 && cx < VIEW_W + 10) drawCloud(g, ((cx % (VIEW_W + 80)) + VIEW_W + 80) % (VIEW_W + 80) - 40, cl.y, cl.big);
+    if (cx > -60 && cx < view.w + 10) drawCloud(g, ((cx % (view.w + 80)) + view.w + 80) % (view.w + 80) - 40, cl.y, cl.big);
   }
   for (const hl of decor.hills) {
     const hx = hl.x - cam;
-    if (hx > -140 && hx < VIEW_W + 20) drawHill(g, hx, hl.big);
+    if (hx > -140 && hx < view.w + 20) drawHill(g, hx, hl.big);
   }
   for (const bu of decor.bushes) {
     const bx = bu.x - cam;
-    if (bx > -80 && bx < VIEW_W + 10) drawBush(g, bx, bu.w);
+    if (bx > -80 && bx < view.w + 10) drawBush(g, bx, bu.w);
   }
   drawCastle(g, cam);
   drawFlag(g, cam);
@@ -2042,13 +2232,13 @@ function drawHUD(g) {
 // ---- Telas ----
 function drawTitle(g) {
   g.fillStyle = PAL.sky;
-  g.fillRect(0, 0, VIEW_W, VIEW_H);
+  g.fillRect(0, 0, view.w, VIEW_H);
   drawCloud(g, 24, 30, true);
   drawCloud(g, 170, 46, false);
   drawCloud(g, 90, 22, false);
   drawHill(g, 10, true);
   drawBush(g, 150, 3);
-  for (let x = 0; x < VIEW_W; x += TILE) {
+  for (let x = 0; x < view.w; x += TILE) {
     g.drawImage(SPR.ground, x, 208);
     g.drawImage(SPR.ground, x, 224);
   }
@@ -2067,20 +2257,42 @@ function drawTitle(g) {
 }
 function drawPause(g) {
   g.fillStyle = 'rgba(0,0,0,0.55)';
-  g.fillRect(0, 0, VIEW_W, VIEW_H);
+  g.fillRect(0, 0, view.w, VIEW_H);
   drawTextCenter(g, 'PAUSA', 110, '#fcfcfc', 2);
   drawTextCenter(g, 'P PARA CONTINUAR', 136, '#fcfcfc', 1);
 }
 function drawGameOver(g) {
   g.fillStyle = '#000000';
-  g.fillRect(0, 0, VIEW_W, VIEW_H);
+  g.fillRect(0, 0, view.w, VIEW_H);
   drawTextCenter(g, 'GAME OVER', 104, '#fcfcfc', 2);
   drawTextCenter(g, 'SCORE ' + pad0(game.score, 6), 136, '#fcfcfc', 1);
+}
+
+// ---- Telas de início de fase e vitória ----
+function drawIntro(g) {
+  g.fillStyle = '#000000';
+  g.fillRect(0, 0, view.w, VIEW_H);
+  drawTextCenter(g, 'WORLD 1-' + game.world, 92, '#fcfcfc');
+  drawSprite(g, SPR.hero.s.idle, Math.round(view.w / 2) - 26, 110);
+  drawText(g, '\u00d7 ' + pad0(game.lives, 2), Math.round(view.w / 2) - 4, 114, '#fcfcfc');
+}
+function drawVictory(g) {
+  g.fillStyle = '#000000';
+  g.fillRect(0, 0, view.w, VIEW_H);
+  drawParticles(g, 0);
+  drawTextCenter(g, 'PARABENS!', 74, '#f8d800', 2);
+  drawTextCenter(g, 'VOCE ZEROU O JOGO!', 100, '#fcfcfc', 2);
+  drawTextCenter(g, 'SCORE ' + pad0(game.score, 6), 134, '#fcfcfc');
+  drawTextCenter(g, 'TOQUE PARA VOLTAR', 168, '#9c9c9c');
 }
 
 function render() {
   if (game.state === 'title') {
     drawTitle(ctx);
+  } else if (game.state === 'intro') {
+    drawIntro(ctx);
+  } else if (game.state === 'victory') {
+    drawVictory(ctx);
   } else {
     drawWorld(ctx);
     drawHUD(ctx);
@@ -2109,10 +2321,28 @@ function tick() {
     else updatePlay();
   } else if (game.state === 'pause') {
     if (input.pausePressed || input.startPressed) { game.state = 'play'; audio.resumeMusic(); }
+  } else if (game.state === 'intro') {
+    game.stateTimer++;
+    if (game.stateTimer > 120 || input.startPressed) {
+      game.state = 'play';
+      audio.playMusic('over', level.hurry ? 1.35 : 1);
+    }
   } else if (game.state === 'dying') {
     updateDying();
   } else if (game.state === 'clear') {
     updateClear();
+  } else if (game.state === 'victory') {
+    game.stateTimer++;
+    if (game.stateTimer % 45 === 0 && game.stateTimer < 400) {
+      audio.sfx.fireworks();
+      particles.push({
+        type: 'fw', x: 30 + ((game.stateTimer * 37) % (view.w - 60)),
+        y: 30 + ((game.stateTimer * 53) % 90),
+        t: 0, color: ['#fcfcfc', '#f8d800', '#f87858'][game.stateTimer % 3]
+      });
+    }
+    updateParticles();
+    if (game.stateTimer > 540 || input.startPressed) { game.state = 'title'; audio.stopMusic(); }
   } else if (game.state === 'over') {
     game.stateTimer++;
     if (game.stateTimer > 240 || input.startPressed) game.state = 'title';
