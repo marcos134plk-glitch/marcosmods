@@ -1,0 +1,2142 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#000000">
+<title>Super Aventura 8-bit — Plataforma</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; -webkit-touch-callout:none; }
+  html, body {
+    width:100%; height:100%; overflow:hidden; background:#000;
+    touch-action:none; user-select:none; -webkit-user-select:none;
+    overscroll-behavior:none; position:fixed; inset:0;
+  }
+  #stage { position:fixed; inset:0; background:#000; display:block; }
+  #game {
+    position:absolute; image-rendering:pixelated; image-rendering:crisp-edges;
+    background:#000; display:block; transform-origin:0 0;
+  }
+  /* ---- Overlay: girar o celular (retrato) ---- */
+  #rotate {
+    display:none; position:fixed; inset:0; z-index:60; background:#000;
+    color:#fff; flex-direction:column; align-items:center; justify-content:center;
+    gap:18px; font-family:monospace; text-align:center; padding:24px;
+  }
+  #rotate .phone { font-size:64px; animation:spin 1.6s ease-in-out infinite; }
+  #rotate .msg { font-size:20px; letter-spacing:2px; }
+  #rotate .sub { font-size:12px; color:#9adcff; }
+  @keyframes spin {
+    0%,20% { transform:rotate(0deg); }
+    60%,100% { transform:rotate(90deg); }
+  }
+  @media (orientation:portrait) and (pointer:coarse) { #rotate { display:flex; } }
+  /* ---- Scanlines CRT (tecla C) ---- */
+  #scan {
+    display:none; position:fixed; inset:0; z-index:40; pointer-events:none;
+    background:repeating-linear-gradient(to bottom, rgba(0,0,0,0.22) 0px, rgba(0,0,0,0.22) 1px, transparent 1px, transparent 3px);
+  }
+  #scan.on { display:block; }
+  /* ---- Controles touch ---- */
+  #controls { position:fixed; inset:0; z-index:30; pointer-events:none; display:none; }
+  #controls.show { display:block; }
+  .pad {
+    position:absolute; bottom:calc(18px + env(safe-area-inset-bottom,0px));
+    width:150px; height:150px; pointer-events:none;
+  }
+  #padL { left:calc(14px + env(safe-area-inset-left,0px)); }
+  .dbtn {
+    position:absolute; width:72px; height:72px; pointer-events:auto;
+    background:rgba(255,255,255,0.10); border:2px solid rgba(255,255,255,0.35);
+    border-radius:12px; display:flex; align-items:center; justify-content:center;
+    color:rgba(255,255,255,0.65); font-size:26px; font-family:monospace;
+    touch-action:none;
+  }
+  .dbtn.press { background:rgba(255,255,255,0.32); color:#fff; }
+  #btnL { left:0; top:39px; }
+  #btnR { right:0; top:39px; }
+  #padR {
+    right:calc(14px + env(safe-area-inset-right,0px));
+    width:170px; height:150px;
+  }
+  .abtn {
+    position:absolute; width:72px; height:72px; pointer-events:auto;
+    border-radius:50%; border:2px solid rgba(255,255,255,0.4);
+    background:rgba(255,255,255,0.10); color:rgba(255,255,255,0.75);
+    font-family:monospace; font-size:24px; font-weight:bold;
+    display:flex; align-items:center; justify-content:center; touch-action:none;
+  }
+  .abtn.press { background:rgba(255,255,255,0.35); color:#fff; }
+  #btnB { left:0; top:56px; }
+  #btnA { right:0; top:22px; }
+  /* ---- Botão de som ---- */
+  #muteBtn {
+    position:fixed; z-index:50; top:calc(6px + env(safe-area-inset-top,0px));
+    right:calc(6px + env(safe-area-inset-right,0px));
+    width:40px; height:34px; background:rgba(0,0,0,0.45); color:#fff;
+    border:1px solid rgba(255,255,255,0.4); border-radius:6px;
+    font-size:16px; font-family:monospace; display:flex; align-items:center;
+    justify-content:center; pointer-events:auto; touch-action:none;
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="scan"></div>
+<div id="rotate">
+  <div class="phone">📱</div>
+  <div class="msg">GIRE O CELULAR 📱↻</div>
+  <div class="sub">Este jogo joga no modo paisagem</div>
+</div>
+<div id="controls">
+  <div class="pad" id="padL">
+    <div class="dbtn" id="btnL">◀</div>
+    <div class="dbtn" id="btnR">▶</div>
+  </div>
+  <div class="pad" id="padR">
+    <div class="abtn" id="btnB">B</div>
+    <div class="abtn" id="btnA">A</div>
+  </div>
+</div>
+<div id="muteBtn">♪</div>
+<script>
+'use strict';
+/* =====================================================================
+   SUPER AVENTURA 8-BIT — plataforma estilo NES em um único arquivo.
+   Tudo (gráficos, som, fase) é gerado por código. Sem dependências.
+   ===================================================================== */
+
+/* ============================================================
+   1. CONSTANTES E CONFIGURAÇÃO
+   ============================================================ */
+const TILE = 16;                 // tamanho do tile em pixels
+const VIEW_W = 256;              // largura da tela interna (NES)
+const VIEW_H = 240;              // altura da tela interna (NES)
+const FPS = 60;                  // timestep fixo
+const STEP = 1 / FPS;
+
+// Física do jogador (px por frame @60fps, estilo clássico)
+const PHYS = {
+  walkAcc: 0.07,      // aceleração caminhando
+  runAcc: 0.11,       // aceleração correndo
+  maxWalk: 1.5,       // velocidade máxima andando
+  maxRun: 2.5,        // velocidade máxima correndo
+  friction: 0.08,     // atrito no chão
+  skidDec: 0.26,      // desaceleração no "skid"
+  jumpVel: 5.0,       // impulso base do pulo
+  jumpSpeedBonus: 0.28, // bônus de pulo por velocidade horizontal
+  gravHold: 0.18,     // gravidade subindo com botão segurado
+  gravFall: 0.42,     // gravidade caindo (mais forte)
+  maxFall: 7.0,       // velocidade terminal
+  cutVel: -2.0,       // velocidade ao soltar o pulo cedo
+  coyote: 4,          // frames de "coyote time"
+  jumpBuffer: 4       // frames de buffer do pulo
+};
+
+// Inimigos / itens
+const EPHYS = {
+  walk: 0.45,         // velocidade do goomba / koopa
+  shell: 3.2,         // velocidade do casco chutado
+  item: 0.9,          // velocidade do cogumelo / 1-up
+  grav: 0.30,         // gravidade dos inimigos
+  fireGrav: 0.28,     // gravidade da bola de fogo
+  fireVel: 3.4,       // velocidade horizontal da bola de fogo
+  fireBounce: 3.0     // quique da bola de fogo
+};
+
+const START_LIVES = 3;
+const START_TIME = 400;          // tempo inicial da fase
+const TIME_RATE = 24;            // frames por unidade de tempo (~2,5/s)
+const STAR_FRAMES = 600;         // ~10s de invencibilidade
+const HURRY_TIME = 100;          // tempo para acelerar a música
+
+// Paleta de cores (inspirada no NES, tons próprios)
+const PAL = {
+  sky: '#5c94fc',
+  ground1: '#e45c10', ground2: '#f8a058', ground3: '#7c2800',
+  brick1: '#d06028', brick2: '#7c2800',
+  q1: '#e8a020', q2: '#f8c860', q3: '#8a5800', qd: '#5c3400',
+  used: '#9c6c28',
+  pipe1: '#00a800', pipe2: '#80d010', pipe3: '#005c00',
+  pole: '#80d010',
+  castle: '#c07038', castleD: '#7c3800',
+  white: '#fcfcfc', black: '#000000'
+};
+
+// Paleta dos sprites em pixel art (letra -> cor)
+const SPR_PAL = {
+  'K': '#000000', 'W': '#fcfcfc', 'R': '#d82800', 'r': '#9c0000',
+  'S': '#f8b878', 'B': '#2038ec', 'b': '#1030a8', 'N': '#5c2c00',
+  'G': '#00a800', 'g': '#005c00', 'L': '#80d010', 'Y': '#f8d800',
+  'y': '#ac7c00', 'O': '#e45c10', 'T': '#f8d8b0', 'C': '#00b8b8',
+  'D': '#3c3c3c', 'F': '#f87858', 'P': '#f83800', 'w': '#d8d8d8',
+  'H': '#f8a058', 'd': '#7c2800'
+};
+// Troca de paleta para o herói "de fogo"
+const FIRE_SWAP = { 'R': '#fcfcfc', 'r': '#d8d8d8', 'B': '#d82800', 'b': '#9c0000' };
+// Troca de paleta para o cogumelo 1-up
+const GREEN_SWAP = { 'R': '#00a800', 'r': '#005c00' };
+
+/* ============================================================
+   2. INPUT (teclado + touch) — tudo num único objeto
+   ============================================================ */
+const input = {
+  left: false, right: false, down: false,
+  jump: false, run: false,
+  jumpPressed: false,    // consumido pelo jogador (jump buffer)
+  startPressed: false,   // start / pausar
+  pausePressed: false,
+  _jumpRaw: false
+};
+
+function pressStart() { input.startPressed = true; }
+function pressJump()  { input._jumpRaw = true; input.jump = true; input.jumpPressed = true; }
+function releaseJump(){ input._jumpRaw = false; input.jump = false; }
+
+// ---- Teclado ----
+const KEYMAP = {
+  ArrowLeft: 'left', KeyA: 'left',
+  ArrowRight: 'right', KeyD: 'right',
+  ArrowDown: 'down', KeyS: 'down',
+  Space: 'jump', KeyZ: 'jump', ArrowUp: 'jump', KeyW: 'jump',
+  ShiftLeft: 'run', ShiftRight: 'run', KeyX: 'run'
+};
+addEventListener('keydown', e => {
+  audio.unlock();
+  const k = KEYMAP[e.code];
+  if (k) {
+    e.preventDefault();
+    if (k === 'jump') { if (!input._jumpRaw) pressJump(); }
+    else if (k === 'run') { if (!input.run) { input.run = true; input.runPressed = true; } }
+    else input[k] = true;
+  }
+  if (e.code === 'Enter') pressStart();
+  if (e.code === 'KeyP' || e.code === 'Escape') input.pausePressed = true;
+  if (e.code === 'KeyM') audio.toggleMute();
+  if (e.code === 'KeyC') document.getElementById('scan').classList.toggle('on');
+});
+addEventListener('keyup', e => {
+  const k = KEYMAP[e.code];
+  if (k) {
+    e.preventDefault();
+    if (k === 'jump') releaseJump();
+    else input[k] = false;
+  }
+});
+
+// ---- Touch: botões grandes com multi-toque ----
+function bindBtn(id, down, up) {
+  const el = document.getElementById(id);
+  const on = e => {
+    e.preventDefault();
+    audio.unlock();
+    tryFullscreenOnce();
+    el.classList.add('press');
+    down();
+  };
+  const off = e => {
+    e.preventDefault();
+    el.classList.remove('press');
+    up();
+  };
+  el.addEventListener('touchstart', on, { passive: false });
+  el.addEventListener('touchend', off, { passive: false });
+  el.addEventListener('touchcancel', off, { passive: false });
+  el.addEventListener('mousedown', on);
+  el.addEventListener('mouseup', off);
+  el.addEventListener('mouseleave', e => { if (el.classList.contains('press')) off(e); });
+}
+bindBtn('btnL', () => input.left = true,  () => input.left = false);
+bindBtn('btnR', () => input.right = true, () => input.right = false);
+bindBtn('btnA', () => pressJump(),        () => releaseJump());
+bindBtn('btnB', () => { if (!input.run) { input.run = true; input.runPressed = true; } }, () => input.run = false);
+bindBtn('muteBtn', () => audio.toggleMute(), () => {});
+
+// Tocar na tela (título / telas) também inicia
+const gameCanvas = document.getElementById('game');
+gameCanvas.addEventListener('touchstart', e => { e.preventDefault(); audio.unlock(); tryFullscreenOnce(); pressStart(); }, { passive: false });
+gameCanvas.addEventListener('mousedown', e => { audio.unlock(); pressStart(); });
+
+// Impedir menu de contexto / seleção / zoom por duplo toque
+addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('dblclick', e => e.preventDefault());
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+// ---- Tela cheia + orientação no primeiro toque (mobile) ----
+let fullscreenTried = false;
+function tryFullscreenOnce() {
+  if (fullscreenTried) return;
+  fullscreenTried = true;
+  if (!('ontouchstart' in window)) return;
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (req) { try { req.call(el).catch(() => {}); } catch (err) {} }
+  try {
+    if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {});
+  } catch (err) {}
+}
+// Mostrar controles touch em telas de toque
+if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+  document.getElementById('controls').classList.add('show');
+}
+
+// Vibração sutil (opcional, onde disponível)
+function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (err) {} }
+
+/* ============================================================
+   Canvas: resolução interna 256×240 escalada com letterbox
+   ============================================================ */
+const screenCv = document.createElement('canvas');   // tela interna 256×240
+screenCv.width = VIEW_W; screenCv.height = VIEW_H;
+const ctx = screenCv.getContext('2d');
+const dispCv = gameCanvas;                            // canvas visível
+const dctx = dispCv.getContext('2d');
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2); // limita DPR a 2
+  const scale = Math.min(w / VIEW_W, h / VIEW_H);        // mantém proporção
+  const cw = Math.round(VIEW_W * scale), ch = Math.round(VIEW_H * scale);
+  dispCv.style.width = cw + 'px';
+  dispCv.style.height = ch + 'px';
+  dispCv.style.left = Math.floor((w - cw) / 2) + 'px';
+  dispCv.style.top = Math.floor((h - ch) / 2) + 'px';
+  dispCv.width = Math.round(cw * dpr);
+  dispCv.height = Math.round(ch * dpr);
+  dctx.imageSmoothingEnabled = false;
+}
+addEventListener('resize', resize);
+addEventListener('orientationchange', () => setTimeout(resize, 100));
+resize();
+
+/* ============================================================
+   3. ÁUDIO — sintetizador Web Audio + sequenciador chiptune
+   ============================================================ */
+const audio = {
+  ctx: null, master: null, muted: false,
+
+  unlock() {
+    if (!this.ctx) {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AC();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = this.muted ? 0 : 0.5;
+        this.master.connect(this.ctx.destination);
+      } catch (err) { this.ctx = null; }
+    }
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+  },
+
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.master) this.master.gain.value = this.muted ? 0 : 0.5;
+    const b = document.getElementById('muteBtn');
+    if (b) b.textContent = this.muted ? '✕' : '♪';
+  },
+
+  get t() { return this.ctx ? this.ctx.currentTime : 0; },
+  get ready() { return !!this.ctx; },
+
+  // Nota -> frequência (ex.: "C5", "F#4")
+  freq(name) {
+    const NOTES = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+    const m = /^([A-G])(#?)(\d)$/.exec(name);
+    if (!m) return 0;
+    const semi = NOTES[m[1]] + (m[2] ? 1 : 0) + (parseInt(m[3], 10) + 1) * 12;
+    return 440 * Math.pow(2, (semi - 69) / 12);
+  },
+
+  // Um "bipe": oscilador com envelope e slide opcional
+  tone(f0, f1, dur, type, vol, when) {
+    if (!this.ready) return;
+    const t0 = when || this.t;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = type || 'square';
+    o.frequency.setValueAtTime(Math.max(20, f0), t0);
+    if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + dur);
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    o.connect(g); g.connect(this.master);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  },
+
+  // Ruído curto (quebra de bloco, fogos)
+  noise(dur, vol, when) {
+    if (!this.ready) return;
+    const t0 = when || this.t;
+    const len = Math.floor(this.ctx.sampleRate * dur);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = this.ctx.createBufferSource();
+    const g = this.ctx.createGain();
+    g.gain.value = vol;
+    src.buffer = buf;
+    src.connect(g); g.connect(this.master);
+    src.start(t0);
+  },
+
+  // ---- Efeitos sonoros ----
+  sfx: {
+    jump()      { audio.tone(220, 660, 0.14, 'square', 0.18); },
+    stomp()     { audio.tone(500, 120, 0.10, 'square', 0.20); },
+    coin()      { const t = audio.t; audio.tone(audio.freq('B5'), 0, 0.07, 'square', 0.16, t); audio.tone(audio.freq('E6'), 0, 0.30, 'square', 0.16, t + 0.07); },
+    bump()      { audio.tone(140, 90, 0.08, 'triangle', 0.25); },
+    breakBlk()  { audio.noise(0.18, 0.25); audio.tone(300, 80, 0.15, 'square', 0.12); },
+    powerAppear(){ const n = ['C5', 'E5', 'G5', 'C6']; n.forEach((x, i) => audio.tone(audio.freq(x), 0, 0.08, 'square', 0.14, audio.t + i * 0.05)); },
+    powerup()   { const n = ['C5', 'G5', 'C6', 'E6', 'G6', 'C7']; n.forEach((x, i) => audio.tone(audio.freq(x), 0, 0.09, 'square', 0.15, audio.t + i * 0.055)); },
+    powerdown() { const n = ['G5', 'E5', 'C5', 'G4', 'E4', 'C4']; n.forEach((x, i) => audio.tone(audio.freq(x), 0, 0.09, 'square', 0.15, audio.t + i * 0.055)); },
+    oneup()     { const n = ['E5', 'G5', 'E6', 'C6', 'D6', 'G6']; n.forEach((x, i) => audio.tone(audio.freq(x), 0, 0.10, 'square', 0.15, audio.t + i * 0.08)); },
+    fireball()  { audio.tone(900, 200, 0.09, 'square', 0.14); },
+    kick()      { audio.tone(400, 60, 0.09, 'square', 0.18); },
+    flag()      { const n = ['C5', 'D5', 'E5', 'F5', 'G5', 'A5', 'B5', 'C6']; n.forEach((x, i) => audio.tone(audio.freq(x), 0, 0.07, 'square', 0.15, audio.t + i * 0.06)); },
+    fireworks() { audio.noise(0.4, 0.30); audio.tone(600, 60, 0.35, 'triangle', 0.15); },
+    hurry()     { const n = ['C6', 'C6', 'C6']; n.forEach((x, i) => audio.tone(audio.freq(x), 0, 0.09, 'square', 0.18, audio.t + i * 0.14)); },
+    death() {
+      const n = ['B4', 'F5', 'F5', 'F5', 'E5', 'D5', 'C5', 'E4', 'C4'];
+      n.forEach((x, i) => audio.tone(audio.freq(x), 0, i === 0 ? 0.1 : 0.16, 'square', 0.16, audio.t + 0.1 + i * 0.14));
+    },
+    clear() {
+      const n = ['C5', 'E5', 'G5', 'C6', 'E6', 'G6', 'C7', 'E7'];
+      n.forEach((x, i) => audio.tone(audio.freq(x), 0, 0.12, 'square', 0.15, audio.t + i * 0.09));
+      audio.tone(audio.freq('C7'), 0, 0.5, 'triangle', 0.14, audio.t + 0.8);
+    }
+  },
+
+  // ---- Sequenciador de música ----
+  songs: {
+    over: {
+      bpm: 152,
+      lead: ['C5','E5','G5','E5','A5','G5','E5','C5',
+             'D5','F5','A5','F5','G5','F5','D5','B4',
+             'C5','E5','G5','E5','A5','G5','E5','G5',
+             'A5','B5','C6','A5','G5','E5','D5','C5',
+             'E5','0','E5','0','C5','E5','G5','0',
+             'A5','0','F5','0','E5','0','D5','0',
+             'C5','E5','G5','E5','A5','G5','E5','G5',
+             'C6','0','G5','E5','C5','0','0','0'],
+      bass: ['C3','0','G3','0','C3','0','G3','0',
+             'F3','0','C3','0','G3','0','G2','0',
+             'C3','0','G3','0','C3','0','G3','0',
+             'F3','0','G3','0','C3','0','C3','0',
+             'A3','0','E3','0','F3','0','C3','0',
+             'F3','0','A3','0','G3','0','G2','0',
+             'C3','0','G3','0','C3','0','G3','0',
+             'C3','0','G3','0','C3','0','0','0']
+    },
+    star: {
+      bpm: 230,
+      lead: ['C5','D5','E5','G5','E5','D5','C5','D5',
+             'E5','G5','A5','G5','E5','D5','C5','0',
+             'C5','D5','E5','G5','E5','D5','C5','D5',
+             'E5','G5','A5','B5','C6','B5','A5','G5'],
+      bass: ['C3','C4','C3','C4','F3','F4','F3','F4',
+             'G3','G4','G3','G4','C3','C4','C3','C4',
+             'C3','C4','C3','C4','F3','F4','F3','F4',
+             'G3','G4','G3','G4','C3','C4','G2','C3']
+    }
+  },
+
+  music: { name: null, step: 0, nextTime: 0, rate: 1 },
+
+  playMusic(name, rate) {
+    if (this.music.name === name && (rate === undefined || rate === this.music.rate)) return;
+    this.music.name = name;
+    this.music.step = 0;
+    this.music.rate = rate || 1;
+    this.music.nextTime = this.t + 0.05;
+  },
+  stopMusic() { this.music.name = null; },
+  pauseMusic() { this.music.paused = true; },
+  resumeMusic() { this.music.paused = false; this.music.nextTime = this.t + 0.05; },
+
+  updateMusic() {
+    if (!this.ready || !this.music.name || this.music.paused) return;
+    const song = this.songs[this.music.name];
+    if (!song) return;
+    const stepDur = (60 / song.bpm / 2) / this.music.rate;
+    const ahead = this.t + 0.20;
+    let guard = 0;
+    while (this.music.nextTime < ahead && guard++ < 32) {
+      const i = this.music.step % song.lead.length;
+      const ln = song.lead[i], bn = song.bass[i % song.bass.length];
+      if (ln && ln !== '0') this.tone(this.freq(ln), 0, stepDur * 0.9, 'square', 0.10, this.music.nextTime);
+      if (bn && bn !== '0') this.tone(this.freq(bn), 0, stepDur * 1.8, 'triangle', 0.16, this.music.nextTime);
+      this.music.step++;
+      this.music.nextTime += stepDur;
+    }
+  }
+};
+
+/* ============================================================
+   4. SPRITES EM PIXEL ART (matrizes de strings -> canvas)
+   ============================================================ */
+// ---- Fonte pixel 5x7 ----
+const FONT = {
+  'A':['01110','10001','10001','11111','10001','10001','10001'],
+  'B':['11110','10001','10001','11110','10001','10001','11110'],
+  'C':['01110','10001','10000','10000','10000','10001','01110'],
+  'D':['11110','10001','10001','10001','10001','10001','11110'],
+  'E':['11111','10000','10000','11110','10000','10000','11111'],
+  'F':['11111','10000','10000','11110','10000','10000','10000'],
+  'G':['01110','10001','10000','10111','10001','10001','01110'],
+  'H':['10001','10001','10001','11111','10001','10001','10001'],
+  'I':['01110','00100','00100','00100','00100','00100','01110'],
+  'J':['00111','00010','00010','00010','00010','10010','01100'],
+  'K':['10001','10010','10100','11000','10100','10010','10001'],
+  'L':['10000','10000','10000','10000','10000','10000','11111'],
+  'M':['10001','11011','10101','10101','10001','10001','10001'],
+  'N':['10001','11001','10101','10011','10001','10001','10001'],
+  'O':['01110','10001','10001','10001','10001','10001','01110'],
+  'P':['11110','10001','10001','11110','10000','10000','10000'],
+  'Q':['01110','10001','10001','10001','10101','10010','01101'],
+  'R':['11110','10001','10001','11110','10100','10010','10001'],
+  'S':['01111','10000','10000','01110','00001','00001','11110'],
+  'T':['11111','00100','00100','00100','00100','00100','00100'],
+  'U':['10001','10001','10001','10001','10001','10001','01110'],
+  'V':['10001','10001','10001','10001','10001','01010','00100'],
+  'W':['10001','10001','10001','10101','10101','11011','10001'],
+  'X':['10001','10001','01010','00100','01010','10001','10001'],
+  'Y':['10001','10001','01010','00100','00100','00100','00100'],
+  'Z':['11111','00001','00010','00100','01000','10000','11111'],
+  '0':['01110','10001','10011','10101','11001','10001','01110'],
+  '1':['00100','01100','00100','00100','00100','00100','01110'],
+  '2':['01110','10001','00001','00010','00100','01000','11111'],
+  '3':['11111','00010','00100','00010','00001','10001','01110'],
+  '4':['00010','00110','01010','10010','11111','00010','00010'],
+  '5':['11111','10000','11110','00001','00001','10001','01110'],
+  '6':['00110','01000','10000','11110','10001','10001','01110'],
+  '7':['11111','00001','00010','00100','01000','01000','01000'],
+  '8':['01110','10001','10001','01110','10001','10001','01110'],
+  '9':['01110','10001','10001','01111','00001','00010','01100'],
+  '-':['00000','00000','00000','01110','00000','00000','00000'],
+  '.':['00000','00000','00000','00000','00000','01100','01100'],
+  '!':['00100','00100','00100','00100','00100','00000','00100'],
+  ':':['00000','01100','01100','00000','01100','01100','00000'],
+  '×':['00000','10001','01010','00100','01010','10001','00000'],
+  '©':['01110','10001','10111','10101','10111','10001','01110'],
+  '/':['00001','00010','00010','00100','01000','01000','10000']
+};
+function drawText(g, str, x, y, color, scale) {
+  scale = scale || 1;
+  g.fillStyle = color;
+  let cx = x;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i].toUpperCase();
+    const gl = FONT[ch];
+    if (gl) {
+      for (let r = 0; r < 7; r++)
+        for (let c = 0; c < 5; c++)
+          if (gl[r][c] === '1') g.fillRect(cx + c * scale, y + r * scale, scale, scale);
+    }
+    cx += 6 * scale;
+  }
+}
+function textW(str, scale) { return str.length * 6 * (scale || 1); }
+function drawTextCenter(g, str, y, color, scale) {
+  drawText(g, str, Math.round((VIEW_W - textW(str, scale)) / 2), y, color, scale);
+}
+
+// ---- Construtor de sprites ----
+function makeSprite(rows, swap) {
+  const h = rows.length, w = rows[0].length;
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const c = cv.getContext('2d');
+  for (let y = 0; y < h; y++) {
+    if (rows[y].length !== w) throw new Error('Sprite com largura errada: "' + rows[y] + '"');
+    for (let x = 0; x < w; x++) {
+      const ch = rows[y][x];
+      if (ch === '.') continue;
+      const col = (swap && swap[ch]) || SPR_PAL[ch];
+      if (!col) throw new Error('Cor desconhecida: ' + ch);
+      c.fillStyle = col;
+      c.fillRect(x, y, 1, 1);
+    }
+  }
+  return cv;
+}
+
+// ---- Herói pequeno (16x16) ----
+const HERO_S_TOP = [
+  '.....RRRRR......',
+  '....RRRRRRRRR...',
+  '....NNNSSKS.....',
+  '...NSNSSSKSSS...',
+  '...NSNNSSSKSSS..',
+  '...NNSSSSKKKK...',
+  '.....SSSSSSS....',
+  '....RRBRRBRR....',
+  '...RRRBRRBRRR...',
+  '..RRRBBBBBBRRR..',
+  '..SSBBYBBYBBSS..',
+  '..SSBBBBBBBBSS..',
+  '..SSBBBBBBBBSS..'
+];
+const HERO_S_IDLE = HERO_S_TOP.concat([
+  '....BBB..BBB....',
+  '...NNNN..NNNN...',
+  '..NNNNN..NNNNN..'
+]);
+const HERO_S_WALK1 = HERO_S_TOP.concat([
+  '...BBB...BBB....',
+  '..NNNN....NNNN..',
+  '..NNN......NNN..'
+]);
+const HERO_S_WALK2 = HERO_S_TOP.concat([
+  '.....BBBB.......',
+  '....NNNNN.......',
+  '...NNNNNN.......'
+]);
+const HERO_S_JUMP = [
+  '.....RRRRR...SS.',
+  '....RRRRRRRRRSS.',
+  '....NNNSSKS..SS.',
+  '...NSNSSSKSSS...',
+  '...NSNNSSSKSSS..',
+  '...NNSSSSKKKK.N.',
+  '.....SSSSSSS.NN.',
+  '..RRRRBRRBRRR...',
+  '.SSRRRBRRBRRRS..',
+  '.SSRRBBBBBBRRSS.',
+  '..SBBYBBYBBBS...',
+  '...BBBBBBBBBB...',
+  '..BBBBB..BBBB...',
+  '..NNNN....BBB...',
+  '..NNN.....NNNN..',
+  '..........NNNN..'
+];
+const HERO_S_DEAD = [
+  '................',
+  '.....RRRRR......',
+  '....RRRRRRR.....',
+  '...NNNSSKSS.....',
+  '..NSNSSSSKSS....',
+  '..NSNNSSSSKSS...',
+  '..NNSSSSSKKK....',
+  '....SSSSSSS.....',
+  '..SS.RRRRR.SS...',
+  '..SSRBRRBRRSS...',
+  '...SBRRRRBS.....',
+  '...BBBBBBBB.....',
+  '....BBBBBB......',
+  '....BB..BB......',
+  '...NNN..NNN.....',
+  '................'
+];
+
+// ---- Herói grande (16x30) ----
+const HERO_B_TOP = [
+  '.....RRRRRR.....',
+  '....RRRRRRRRRR..',
+  '....RRRRRRRRRR..',
+  '....NNNSSSKS....',
+  '...NSNSSSSKSS...',
+  '...NSNSSSSKSS...',
+  '...NSNNSSSSKSS..',
+  '...NNSSSSSKKKK..',
+  '....NSSSSKKKK...',
+  '.....SSSSSSS....',
+  '....RRRBRRBRR...',
+  '...RRRRBRRBRRR..',
+  '..RRRRBRRBRRRR..',
+  '..RRRBBBBBBRRR..',
+  '..RRRBBBBBBRRR..',
+  '..SSBBYBBYBBSS..',
+  '..SSBBYBBYBBSS..',
+  '..SSBBBBBBBBSS..',
+  '..SSBBBBBBBBSS..',
+  '...SBBBBBBBBS...',
+  '...BBBBBBBBBB...',
+  '...BBBBBBBBBB...',
+  '...BBBBBBBBBB...'
+];
+const HERO_B_IDLE = HERO_B_TOP.concat([
+  '...BBBB..BBBB...',
+  '...BBBB..BBBB...',
+  '...BBBB..BBBB...',
+  '...NNNN..NNNN...',
+  '..NNNNN..NNNNN..',
+  '..NNNNN..NNNNN..',
+  '.NNNNNN..NNNNNN.'
+]);
+const HERO_B_WALK1 = HERO_B_TOP.concat([
+  '...BBB....BBB...',
+  '..BBBB....BBBB..',
+  '..BBB......BBB..',
+  '.NNNN......NNNN.',
+  '.NNN........NNN.',
+  'NNNN........NNNN',
+  'NNN..........NNN'
+]);
+const HERO_B_WALK2 = HERO_B_TOP.concat([
+  '.....BBBBB......',
+  '.....BBBB.......',
+  '....BBBBB.......',
+  '....BBBB........',
+  '...NNNNN........',
+  '...NNNNNN.......',
+  '..NNNNNNN.......'
+]);
+const HERO_B_JUMP = [
+  '.....RRRRRR.....',
+  '....RRRRRRRRRR..',
+  '....RRRRRRRRRR..',
+  '....NNNSSSKS....',
+  '...NSNSSSSKSS...',
+  '...NSNSSSSKSS...',
+  '...NSNNSSSSKSS..',
+  '...NNSSSSSKKKK..',
+  '....NSSSSKKKK...',
+  '.....SSSSSSS....',
+  '..RRRRBRRBRR.SS.',
+  '.RRRRRBRRBRRRSS.',
+  '.SRRRRBRRBRRRSS.',
+  '.SSRRBBBBBBRRSS.',
+  '..SRBBBBBBBBS...',
+  '..SBBYBBYBBBS...',
+  '...BBYBBYBBB....',
+  '...BBBBBBBBBB...',
+  '...BBBBBBBBBB...',
+  '...BBBBBBBBBB...',
+  '...BBB....BBB...',
+  '..BBBB....BBBB..',
+  '..BBB......BBB..',
+  '.NNNN......NNNN.',
+  '.NNN........NNN.',
+  'NNNN........NNNN',
+  'NNN..........NNN'
+];
+
+// ---- Goomba ----
+const GOOMBA = [
+  '................',
+  '.....NNNNNN.....',
+  '...NNNNNNNNNN...',
+  '..NNNNNNNNNNNN..',
+  '..NWWKNNNNKWWN..',
+  '.NNWWKNNNNKWWNN.',
+  '.NNKKKNNNNKKKNN.',
+  'NNNNNNNNNNNNNNNN',
+  'NNNNNNNNNNNNNNNN',
+  'NNNNNNNNNNNNNNNN',
+  '.NNNTTTTTTTTNN..',
+  '..NTTTTTTTTTN...',
+  '...TTTTTTTTTT...',
+  '..KKKKK..KKKKK..',
+  '.KKKKKK..KKKKKK.',
+  '................'
+];
+const GOOMBA_FLAT = [
+  '................',
+  '..NNNNNNNNNNNN..',
+  '.NWWKNNNNNNKWWN.',
+  'NNNNNNNNNNNNNNNN',
+  '.TTTTTTTTTTTTTT.',
+  'KKKKKKKKKKKKKKKK',
+  '.KKKKK....KKKKK.',
+  '................'
+];
+// ---- Koopa (16x24, virado para a esquerda) ----
+const KOOPA_1 = [
+  '...GGG..........',
+  '..GKGGG.........',
+  '..GGGGG.........',
+  '..GGGGG.........',
+  '...YYY..........',
+  '...YYY..........',
+  '..YYLLLLLYY.....',
+  '.YYLLLLLLLYY....',
+  'YYLLLLLLLLLYY...',
+  'YLLgggggggLLY...',
+  'YLgggggggggLY...',
+  'YLgggggggggLY...',
+  'YgggggggggggY...',
+  'YgggggggggggY...',
+  'YLgggggggggLY...',
+  'YLgggggggggLY...',
+  'YLLgggggggLLY...',
+  '.YYLLLLLLLYY....',
+  '..YLLLLLLLY.....',
+  '...YYYYYYY......',
+  '...YY..YYY......',
+  '..YYY...YY......',
+  '..YY....YYY.....',
+  '................'
+];
+const KOOPA_2 = KOOPA_1.slice(0, 20).concat([
+  '...YY...YY......',
+  '..YYY..YYY......',
+  '...YY..YY.......',
+  '................'
+]);
+const SHELL = [
+  '................',
+  '....LLLLLLL.....',
+  '..LLLLLLLLLLL...',
+  '..LgggggggggL...',
+  '.LgggggggggggL..',
+  '.LgggggggggggL..',
+  '.LgggggggggggL..',
+  '.LgggggggggggL..',
+  '..LgggggggggL...',
+  '..LLLLLLLLLLL...',
+  '...LLLLLLLLL....',
+  '....LLLLLLL.....',
+  '................',
+  '................',
+  '................',
+  '................'
+];
+// ---- Planta carnívora (16x24) ----
+function plantRows(open) {
+  const mouth = open
+    ? ['..KKKKKKKKKKKK..', '.KWWKPPPPPKWWK..']
+    : ['..PPPPPPPPPPPP..', '..PPPPPPPPPPPP..'];
+  return [
+    '.....PPPPPP.....',
+    '...PPPPPPPPPP...',
+    '..PPWWPPPPWWPP..',
+    '..PPWWPPPPWWPP..',
+    '..PPPPPPPPPPPP..'
+  ].concat(mouth, [
+    '...PPPPPPPPPP...',
+    '......GGGG......',
+    '......GGGG......',
+    '..GG..GGGG..GG..',
+    '..GGG.GGGG.GGG..',
+    '...GGGGGGGGGG...',
+    '......GGGG......',
+    '......GGGG......',
+    '......GGGG......',
+    '......GGGG......',
+    '......GGGG......',
+    '......GGGG......',
+    '......GGGG......',
+    '......GGGG......',
+    '......GGGG......'
+  ]);
+}
+// ---- Itens ----
+const MUSHROOM = [
+  '................',
+  '.....RRRRRR.....',
+  '...RRRWWWWRRR...',
+  '..RRRWWWWWWRRR..',
+  '..WWRRWWWWRRWW..',
+  '.WWWRRWWWWRRWWW.',
+  '.WWWRRWWWWRRWWW.',
+  '.RRRRRRWWRRRRRR.',
+  '.RRRRRRRRRRRRRR.',
+  '..TTTTTTTTTTTT..',
+  '..TTKTTTTTTKTT..',
+  '..TTKTTTTTTKTT..',
+  '..TTTTTTTTTTTT..',
+  '...TTTTTTTTTT...',
+  '................',
+  '................'
+];
+const FLOWER = [
+  '....WWWWWWWW....',
+  '...WWYYYYYYWW...',
+  '..WWYYOOOOYYWW..',
+  '..WWYYOOOOYYWW..',
+  '...WWYYYYYYWW...',
+  '....WWWWWWWW....',
+  '......GGGG......',
+  '..GG..GGGG..GG..',
+  '..GGG.GGGG.GGG..',
+  '...GGGGGGGGGG...',
+  '......GGGG......',
+  '......GGGG......',
+  '......GGGG......',
+  '......GGGG......',
+  '................',
+  '................'
+];
+const STAR = [
+  '.......YY.......',
+  '.......YY.......',
+  '......YYYY......',
+  '......YYYY......',
+  'YYYYYYYYYYYYYYYY',
+  'YYYYYKYYYYYKYYYY',
+  '.YYYYYKYYYKYYYY.',
+  '..YYYYYYYYYYYY..',
+  '...YYYYYYYYYY...',
+  '...YYYYYYYYYY...',
+  '..YYYYYYYYYYYY..',
+  '..YYYYY..YYYYY..',
+  '.YYYYY....YYYYY.',
+  '.YYY........YYY.',
+  'YY............YY',
+  '................'
+];
+const COIN_0 = [
+  '.....YYYYYY.....',
+  '....YYYYYYYY....',
+  '...YYYyyyyYYY...',
+  '...YYyYYYYyYY...',
+  '...YYyYWWYyYY...',
+  '...YYyYWWYyYY...',
+  '...YYyYYYYyYY...',
+  '...YYyYYYYyYY...',
+  '...YYyYYYYyYY...',
+  '...YYyYYYYyYY...',
+  '...YYYyyyyYYY...',
+  '....YYYYYYYY....',
+  '.....YYYYYY.....',
+  '................',
+  '................',
+  '................'
+];
+const COIN_1 = [
+  '......YYYY......',
+  '.....YYYYYY.....',
+  '.....YyyyyY.....',
+  '.....YyWWyY.....',
+  '.....YyWWyY.....',
+  '.....YyWWyY.....',
+  '.....YyWWyY.....',
+  '.....YyWWyY.....',
+  '.....YyWWyY.....',
+  '.....YyWWyY.....',
+  '.....YyyyyY.....',
+  '.....YYYYYY.....',
+  '......YYYY......',
+  '................',
+  '................',
+  '................'
+];
+const COIN_2 = [
+  '.......YY.......',
+  '.......YY.......',
+  '.......YY.......',
+  '.......YY.......',
+  '.......YY.......',
+  '.......YY.......',
+  '.......YY.......',
+  '.......YY.......',
+  '.......YY.......',
+  '.......YY.......',
+  '.......YY.......',
+  '.......YY.......',
+  '.......YY.......',
+  '................',
+  '................',
+  '................'
+];
+// ---- Tiles ----
+const TILE_GROUND = [
+  'HHHHHHHHHHHHHHHd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOdOOOOOdOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOdOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOdOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'Hddddddddddddddd',
+  'dddddddddddddddd'
+];
+const TILE_BRICK = [
+  'OOOOOOOdOOOOOOOO',
+  'OOOOOOOdOOOOOOOO',
+  'OOOOOOOdOOOOOOOO',
+  'dddddddddddddddd',
+  'OOOdOOOOOOOdOOOO',
+  'OOOdOOOOOOOdOOOO',
+  'OOOdOOOOOOOdOOOO',
+  'dddddddddddddddd',
+  'OOOOOOOdOOOOOOOO',
+  'OOOOOOOdOOOOOOOO',
+  'OOOOOOOdOOOOOOOO',
+  'dddddddddddddddd',
+  'OOOdOOOOOOOdOOOO',
+  'OOOdOOOOOOOdOOOO',
+  'OOOdOOOOOOOdOOOO',
+  'dddddddddddddddd'
+];
+function qRows(quest) {
+  const rows = [
+    'dddddddddddddddd',
+    'dqqqqqqqqqqqqqqd',
+    'dqdqqqqqqqqqqdqd'
+  ];
+  if (quest) {
+    rows.push(
+      'dqqqqqdddqqqqqqd',
+      'dqqqqdqqqdqqqqqd',
+      'dqqqqqqqqdqqqqqd',
+      'dqqqqqqqdqqqqqqd',
+      'dqqqqqqdqqqqqqqd',
+      'dqqqqqqdqqqqqqqd',
+      'dqqqqqqqqqqqqqqd',
+      'dqqqqqqdqqqqqqqd'
+    );
+  } else {
+    for (let i = 0; i < 8; i++) rows.push('dqqqqqqqqqqqqqqd');
+  }
+  rows.push(
+    'dqdqqqqqqqqqqdqd',
+    'dqqqqqqqqqqqqqqd',
+    'dddddddddddddddd'
+  );
+  return rows;
+}
+const TILE_SOLID = [
+  'HHHHHHHHHHHHHHHH',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'HOOOOOOOOOOOOOOd',
+  'Hddddddddddddddd',
+  'dddddddddddddddd'
+];
+
+const SPR = {};
+
+// Desenho com espelhamento horizontal
+function drawSprite(g, spr, x, y, flip) {
+  x = Math.round(x); y = Math.round(y);
+  if (flip) {
+    g.save();
+    g.translate(x + spr.width, y);
+    g.scale(-1, 1);
+    g.drawImage(spr, 0, 0);
+    g.restore();
+  } else {
+    g.drawImage(spr, x, y);
+  }
+}
+
+/* ============================================================
+   5. TILEMAP E PARSING DA FASE
+   ============================================================ */
+// IDs de tile
+const T_EMPTY = 0, T_GROUND = 1, T_BRICK = 2, T_QCOIN = 3, T_QPOWER = 4,
+      T_QSTAR = 5, T_Q1UP = 6, T_USED = 7, T_SOLID = 8, T_COIN = 9;
+function isSolid(id) { return id >= 1 && id <= 8; }
+
+// Mapa ASCII da fase (224 tiles de largura × 15 de altura).
+// # chão | B tijolo | ? moeda | M power-up | S estrela | U 1-up
+// X bloco sólido | o moeda | P cano | V cano com planta
+// g goomba | k koopa | F mastro | C castelo
+const LEVEL_MAP = [
+"                                                                                                                                                                                                                                ",
+"                                                                                                                                                                                                                                ",
+"                                                                                                                                                                                              F                                 ",
+"                                                                                                                                                                                                                                ",
+"                                                                                            o o o                      o o  o o                                                         X                                       ",
+"                      ?                                                                    BBBB?BBB                   BBBBBMBBBB                                                       XX                                       ",
+"                                                                                                                                                                                      XXX                                       ",
+"                                                                                                                                                                                     XXXX                                       ",
+"                                                                        ooo                                                                              o o       o o              XXXXX           C                           ",
+"                ?   B?BMB                     V          V              B?B                   ?         S  ?  U         ?                   B?B        X    X      ? ?             XXXXXX                                       ",
+"                                      P                                                                                                               XX    XX                    XXXXXXX                                       ",
+"                            P                                                                                                                        XXX    XXX                  XXXXXXXX                                       ",
+"                       g                 g          g         g                gg                   k           g g                    k         g  XXXX    XXXX        g g     XXXXXXXXX                                       ",
+"#####################################################################  ###############   ################################################################   ####################################################################",
+"#####################################################################  ###############   ################################################################   ####################################################################",
+];
+
+
+// Estado global da fase
+const level = {
+  w: 0, h: 15,
+  tiles: [],
+  qContent: new Map(),     // "x,y" -> 'coin'|'power'|'star'|'1up'
+  pipes: [],               // {tx, ty, h, plant}
+  plants: [],              // entidades planta criadas no reset
+  flag: null,              // {tx, topTy, baseTy}
+  castle: null,            // {tx, ty}
+  spawns: [],              // {type, x, y}
+  bumps: [],               // animação de quicar dos blocos
+  time: START_TIME,
+  timeAcc: 0,
+  hurry: false
+};
+
+function tileAt(tx, ty) {
+  if (tx < 0 || tx >= level.w || ty < 0) return T_SOLID;  // paredes invisíveis nas bordas
+  if (ty >= level.h) return T_EMPTY;
+  return level.tiles[ty][tx];
+}
+function setTile(tx, ty, id) {
+  if (tx < 0 || tx >= level.w || ty < 0 || ty >= level.h) return;
+  level.tiles[ty][tx] = id;
+}
+
+function parseLevel() {
+  const rows = LEVEL_MAP;
+  level.h = rows.length;
+  level.w = rows[0].length;
+  level.tiles = [];
+  level.qContent = new Map();
+  level.pipes = [];
+  level.plants = [];
+  level.flag = null;
+  level.castle = null;
+  level.spawns = [];
+  level.bumps = [];
+  level.time = START_TIME;
+  level.timeAcc = 0;
+  level.hurry = false;
+
+  for (let y = 0; y < level.h; y++) {
+    const row = [];
+    for (let x = 0; x < level.w; x++) {
+      const ch = rows[y][x];
+      let id = T_EMPTY;
+      switch (ch) {
+        case '#': id = T_GROUND; break;
+        case 'B': id = T_BRICK; break;
+        case '?': id = T_QCOIN; level.qContent.set(x + ',' + y, 'coin'); break;
+        case 'M': id = T_QPOWER; level.qContent.set(x + ',' + y, 'power'); break;
+        case 'S': id = T_QSTAR; level.qContent.set(x + ',' + y, 'star'); break;
+        case 'U': id = T_Q1UP; level.qContent.set(x + ',' + y, '1up'); break;
+        case 'X': id = T_SOLID; break;
+        case 'o': id = T_COIN; break;
+        case 'P': case 'V': {
+          // cano: marca no canto superior esquerdo, desce até o chão
+          let bottom = y;
+          while (bottom + 1 < level.h && rows[bottom + 1][x] !== '#') bottom++;
+          level.pipes.push({ tx: x, ty: y, h: bottom - y + 1, plant: ch === 'V' });
+          id = T_SOLID; // topo da coluna esquerda
+          for (let yy = y + 1; yy <= bottom; yy++) pendingPipeRows.push([x, yy]);
+          pendingPipeRight.push([x + 1, y, bottom]);
+          if (ch === 'V') level.spawns.push({ type: 'plant', x: x * TILE + 16, y: y * TILE, pipeTx: x, pipeTy: y });
+          break;
+        }
+        case 'g': level.spawns.push({ type: 'goomba', x: x * TILE, y: y * TILE }); break;
+        case 'k': level.spawns.push({ type: 'koopa', x: x * TILE, y: y * TILE - 8 }); break;
+        case 'F': {
+          let base = y;
+          while (base + 1 < level.h && rows[base + 1][x] !== '#') base++;
+          level.flag = { tx: x, topTy: y, baseTy: base - 1 };
+          setLater.push([x, base - 1, T_SOLID]); // base do mastro
+          break;
+        }
+        case 'C': level.castle = { tx: x, ty: y }; break;
+      }
+      row.push(id);
+    }
+    level.tiles.push(row);
+  }
+  // canos: preencher corpo e coluna direita
+  for (const [x, yy] of pendingPipeRows) level.tiles[yy][x] = T_SOLID;
+  for (const [x, yTop, bottom] of pendingPipeRight)
+    for (let yy = yTop; yy <= bottom; yy++) level.tiles[yy][x] = T_SOLID;
+  for (const [x, ty, id] of setLater) level.tiles[ty][x] = id;
+}
+// buffers usados durante o parsing (declarados fora para reuso)
+let pendingPipeRows = [], pendingPipeRight = [], setLater = [];
+
+// Decoração de fundo (posições fixas e determinísticas)
+const decor = { clouds: [], hills: [], bushes: [] };
+function buildDecor() {
+  decor.clouds = [];
+  decor.hills = [];
+  decor.bushes = [];
+  for (let i = 0; i < 30; i++) {
+    decor.clouds.push({ x: i * 173 + 25, y: 24 + (i % 3) * 18, big: i % 2 === 0 });
+    decor.hills.push({ x: i * 377 + 10, big: i % 2 === 0 });
+    decor.bushes.push({ x: i * 263 + 130, w: 2 + (i % 3) });
+  }
+}
+
+/* ============================================================
+   6. ESTADO DO JOGO E ENTIDADES
+   ============================================================ */
+const game = {
+  state: 'title',   // title | play | pause | dying | clear | over
+  frame: 0,
+  score: 0, topScore: 0, coins: 0, lives: START_LIVES,
+  stateTimer: 0,
+  camX: 0
+};
+let player = null;
+let enemies = [], items = [], fireballs = [], particles = [], popups = [];
+let clearSeq = null;   // roteiro da fase concluída
+
+function makeHeroSet(mats, swap) {
+  const o = {};
+  for (const k in mats) o[k] = makeSprite(mats[k], swap);
+  return o;
+}
+const HERO_MATS = {
+  s: { idle: HERO_S_IDLE, walk1: HERO_S_WALK1, walk2: HERO_S_WALK2, jump: HERO_S_JUMP, dead: HERO_S_DEAD },
+  b: { idle: HERO_B_IDLE, walk1: HERO_B_WALK1, walk2: HERO_B_WALK2, jump: HERO_B_JUMP }
+};
+const STAR_SWAPS = [
+  { 'R': '#d82800', 'B': '#2038ec' },
+  { 'R': '#00a800', 'B': '#f8d800' },
+  { 'R': '#2038ec', 'B': '#d82800' },
+  { 'R': '#f8d800', 'B': '#00a800' },
+  { 'R': '#fcfcfc', 'B': '#e45c10' },
+  { 'R': '#e45c10', 'B': '#fcfcfc' }
+];
+function buildSprites() {
+  SPR.hero = {
+    s: makeHeroSet(HERO_MATS.s),
+    f: makeHeroSet(HERO_MATS.s, FIRE_SWAP),
+    b: makeHeroSet(HERO_MATS.b),
+    bf: makeHeroSet(HERO_MATS.b, FIRE_SWAP)
+  };
+  SPR.goomba = [makeSprite(GOOMBA), makeSprite(GOOMBA.slice().reverse().map(r => r.split('').reverse().join('')))];
+  SPR.goombaFlat = makeSprite(GOOMBA_FLAT);
+  SPR.koopa = [makeSprite(KOOPA_1), makeSprite(KOOPA_2)];
+  SPR.shell = makeSprite(SHELL);
+  SPR.plant = [makeSprite(plantRows(true)), makeSprite(plantRows(false))];
+  SPR.mushroom = makeSprite(MUSHROOM);
+  SPR.oneup = makeSprite(MUSHROOM, GREEN_SWAP);
+  SPR.flower = makeSprite(FLOWER);
+  SPR.star = makeSprite(STAR);
+  SPR.coin = [makeSprite(COIN_0), makeSprite(COIN_1), makeSprite(COIN_2), makeSprite(COIN_1)];
+  SPR.ground = makeSprite(TILE_GROUND);
+  SPR.brick = makeSprite(TILE_BRICK);
+  SPR.q = [
+    makeSprite(qRows(true), { 'q': '#e8a020' }),
+    makeSprite(qRows(true), { 'q': '#f8c860' }),
+    makeSprite(qRows(true), { 'q': '#c87800' })
+  ];
+  SPR.used = makeSprite(qRows(false), { 'q': '#9c6c28' });
+  SPR.solid = makeSprite(TILE_SOLID);
+}
+// Conjunto de sprites do herói (com arco-íris durante a estrela)
+function heroSet() {
+  const key = player.big ? (player.fire ? 'bf' : 'b') : (player.fire ? 'f' : 's');
+  if (player.star > 0) {
+    const idx = Math.floor(game.frame / 3) % STAR_SWAPS.length;
+    const ck = 'star' + key + idx;
+    if (!SPR[ck]) {
+      const swap = key[0] === 'f' ? Object.assign({}, FIRE_SWAP, STAR_SWAPS[idx]) : STAR_SWAPS[idx];
+      SPR[ck] = makeHeroSet(key[0] === 'b' ? HERO_MATS.b : HERO_MATS.s, swap);
+    }
+    return SPR[ck];
+  }
+  return SPR.hero[key];
+}
+
+// ---- Reinício / início ----
+function resetLevel() {
+  parseLevel();
+  enemies = []; items = []; fireballs = []; particles = []; popups = [];
+  for (const s of level.spawns) {
+    if (s.type === 'goomba') enemies.push({ type: 'goomba', x: s.x + 1, y: s.y + 2, w: 14, h: 14, vx: -EPHYS.walk, vy: 0, state: 'walk', t: 0, animT: 0, active: false });
+    else if (s.type === 'koopa') enemies.push({ type: 'koopa', x: s.x + 1, y: s.y, w: 14, h: 20, vx: -EPHYS.walk, vy: 0, state: 'walk', t: 0, animT: 0, active: false });
+    else if (s.type === 'plant') enemies.push({ type: 'plant', x: s.x - 8, y: s.y, w: 16, h: 0, vx: 0, vy: 0, state: 'hidden', t: 0, offset: 0, pipeTopY: s.y, active: true });
+  }
+  player = {
+    x: 40, y: 13 * TILE - 14, vx: 0, vy: 0, w: 12, h: 14,
+    big: false, fire: false, dir: 1, onGround: true,
+    coyote: 0, jbuf: 0, invuln: 0, star: 0,
+    animT: 0, skidding: false, growT: 0, fireCd: 0, hidden: false
+  };
+  game.camX = 0;
+  clearSeq = null;
+}
+function startGame() {
+  game.score = 0; game.coins = 0; game.lives = START_LIVES;
+  resetLevel();
+  game.state = 'play';
+  audio.playMusic('over');
+}
+
+/* ============================================================
+   7. COLISÕES TILEMAP (AABB por eixo) + BLOCOS
+   ============================================================ */
+function moveEntityX(e) {
+  e.x += e.vx;
+  const y1 = Math.floor(e.y / TILE), y2 = Math.floor((e.y + e.h - 1) / TILE);
+  if (e.vx > 0) {
+    const tx = Math.floor((e.x + e.w - 1) / TILE);
+    for (let ty = y1; ty <= y2; ty++)
+      if (isSolid(tileAt(tx, ty))) { e.x = tx * TILE - e.w; return true; }
+  } else if (e.vx < 0) {
+    const tx = Math.floor(e.x / TILE);
+    for (let ty = y1; ty <= y2; ty++)
+      if (isSolid(tileAt(tx, ty))) { e.x = (tx + 1) * TILE; return true; }
+  }
+  return false;
+}
+// retorna 1 = pousou, -1 = bateu a cabeça (e._headTx guarda o tile)
+function moveEntityY(e) {
+  e.y += e.vy;
+  const x1 = Math.floor(e.x / TILE), x2 = Math.floor((e.x + e.w - 1) / TILE);
+  if (e.vy > 0) {
+    const ty = Math.floor((e.y + e.h - 1) / TILE);
+    for (let tx = x1; tx <= x2; tx++)
+      if (isSolid(tileAt(tx, ty))) { e.y = ty * TILE - e.h; e.vy = 0; return 1; }
+  } else if (e.vy < 0) {
+    const ty = Math.floor(e.y / TILE);
+    let best = -1, bestOv = -1;
+    for (let tx = x1; tx <= x2; tx++) {
+      if (!isSolid(tileAt(tx, ty))) continue;
+      const ov = Math.min(e.x + e.w, (tx + 1) * TILE) - Math.max(e.x, tx * TILE);
+      if (ov > bestOv) { bestOv = ov; best = tx; }
+    }
+    if (best >= 0) { e.y = (ty + 1) * TILE; e.vy = 0; e._headTx = best; e._headTy = ty; return -1; }
+  }
+  return 0;
+}
+function overlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+// ---- Blocos batidos por baixo ----
+function bumpTile(tx, ty) { level.bumps.push({ tx, ty, t: 12 }); }
+function coinPop(tx, ty) {
+  game.coins++; addScore(200);
+  audio.sfx.coin();
+  checkCoinLife();
+  particles.push({ type: 'coin', x: tx * TILE, y: ty * TILE - 16, vy: -5.5, t: 0 });
+}
+function checkCoinLife() {
+  if (game.coins >= 100) {
+    game.coins -= 100;
+    game.lives++;
+    audio.sfx.oneup();
+    addPopup(player.x, player.y - 16, '1UP');
+  }
+}
+function spawnItem(kind, tx, ty) {
+  items.push({
+    kind, x: tx * TILE, y: ty * TILE, w: 16, h: 16,
+    vx: 0, vy: 0, rise: TILE, t: 0
+  });
+}
+function breakBrick(tx, ty) {
+  const px = tx * TILE + 8, py = ty * TILE + 8;
+  for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]])
+    particles.push({ type: 'frag', x: px, y: py, vx: dx * 1.4, vy: -4 + dy, t: 0 });
+}
+function hitBlock(tx, ty) {
+  const id = tileAt(tx, ty);
+  if (id === T_QCOIN || id === T_QPOWER || id === T_QSTAR || id === T_Q1UP) {
+    setTile(tx, ty, T_USED);
+    bumpTile(tx, ty);
+    const c = level.qContent.get(tx + ',' + ty);
+    if (c === 'coin') coinPop(tx, ty);
+    else {
+      const kind = c === 'power' ? (player.fire ? 'flower' : 'mushroom') : c;
+      spawnItem(kind, tx, ty);
+      audio.sfx.powerAppear();
+    }
+  } else if (id === T_BRICK) {
+    if (player.big) {
+      setTile(tx, ty, T_EMPTY);
+      breakBrick(tx, ty);
+      addScore(50);
+      audio.sfx.breakBlk();
+    } else { bumpTile(tx, ty); audio.sfx.bump(); }
+  } else if (isSolid(id)) {
+    audio.sfx.bump();
+  }
+}
+
+// ---- Pontuação / popups ----
+function addScore(n) { game.score += n; if (game.score > game.topScore) game.topScore = game.score; }
+function addPopup(x, y, txt) { popups.push({ x, y, txt, t: 0 }); }
+
+/* ============================================================
+   8. ATUALIZAÇÃO DAS ENTIDADES E INTERAÇÕES
+   ============================================================ */
+function updatePlayer() {
+  const p = player;
+  if (p.growT > 0) { p.growT--; return; }
+  if (p.fireCd > 0) p.fireCd--;
+  if (p.invuln > 0) p.invuln--;
+  if (p.star > 0) {
+    p.star--;
+    if (p.star === 0) audio.playMusic('over', level.hurry ? 1.35 : 1);
+  }
+
+  // ---- movimento horizontal ----
+  const acc = input.run ? PHYS.runAcc : PHYS.walkAcc;
+  const maxSp = input.run ? PHYS.maxRun : PHYS.maxWalk;
+  const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+  p.skidding = false;
+  if (dir !== 0) {
+    if (p.onGround && dir * p.vx < -0.3) {
+      p.skidding = true;
+      p.vx += dir * PHYS.skidDec;
+      if (game.frame % 4 === 0)
+        particles.push({ type: 'dust', x: p.x + p.w / 2, y: p.y + p.h - 2, vx: 0, vy: -0.3, t: 0 });
+    } else {
+      p.vx += dir * acc;
+      if (Math.abs(p.vx) > maxSp) p.vx = maxSp * Math.sign(p.vx);
+      p.dir = dir;
+    }
+  } else if (p.onGround) {
+    if (Math.abs(p.vx) <= PHYS.friction) p.vx = 0;
+    else p.vx -= PHYS.friction * Math.sign(p.vx);
+  }
+
+  // ---- pulo (coyote time + jump buffer) ----
+  if (p.onGround) p.coyote = PHYS.coyote; else if (p.coyote > 0) p.coyote--;
+  if (input.jumpPressed) { p.jbuf = PHYS.jumpBuffer; input.jumpPressed = false; }
+  else if (p.jbuf > 0) p.jbuf--;
+  if (p.jbuf > 0 && p.coyote > 0) {
+    p.vy = -(PHYS.jumpVel + Math.min(Math.abs(p.vx), PHYS.maxRun) * PHYS.jumpSpeedBonus);
+    p.onGround = false; p.coyote = 0; p.jbuf = 0;
+    audio.sfx.jump();
+  }
+  if (!input.jump && p.vy < PHYS.cutVel) p.vy = PHYS.cutVel;  // soltar corta o pulo
+  p.vy += (p.vy < 0 && input.jump) ? PHYS.gravHold : PHYS.gravFall;
+  if (p.vy > PHYS.maxFall) p.vy = PHYS.maxFall;
+
+  // ---- bola de fogo ----
+  if (p.fire && input.runPressed && p.fireCd <= 0 && fireballs.length < 2) {
+    fireballs.push({ x: p.x + (p.dir > 0 ? p.w : -8), y: p.y + 4, w: 8, h: 8, vx: p.dir * EPHYS.fireVel, vy: 2, t: 0 });
+    p.fireCd = 20;
+    audio.sfx.fireball();
+  }
+  input.runPressed = false;
+
+  // ---- mover e colidir (X depois Y) ----
+  moveEntityX(p);
+  if (p.x < game.camX + 1) { p.x = game.camX + 1; if (p.vx < 0) p.vx = 0; }
+  p.onGround = false;
+  const ry = moveEntityY(p);
+  if (ry === 1) p.onGround = true;
+  else if (ry === -1) hitBlock(p._headTx, p._headTy);
+
+  collectCoinTiles(p);
+
+  if (p.y > VIEW_H + 8) { killPlayer(); return; }
+
+  p.animT += Math.abs(p.vx);
+
+  // ---- mastro da bandeira ----
+  if (level.flag && p.x + p.w > level.flag.tx * TILE + 5 && p.x < level.flag.tx * TILE + 14) {
+    startClear();
+    return;
+  }
+  updateCamera();
+}
+
+function collectCoinTiles(p) {
+  const x1 = Math.floor(p.x / TILE), x2 = Math.floor((p.x + p.w - 1) / TILE);
+  const y1 = Math.floor(p.y / TILE), y2 = Math.floor((p.y + p.h - 1) / TILE);
+  for (let ty = y1; ty <= y2; ty++)
+    for (let tx = x1; tx <= x2; tx++)
+      if (tileAt(tx, ty) === T_COIN) {
+        setTile(tx, ty, T_EMPTY);
+        game.coins++; addScore(200);
+        audio.sfx.coin();
+        checkCoinLife();
+        particles.push({ type: 'spark', x: tx * TILE + 4, y: ty * TILE + 4, vx: 0, vy: -1, t: 0 });
+      }
+}
+
+function updateCamera() {
+  const maxCam = level.w * TILE - VIEW_W;
+  const target = player.x - 100;
+  if (target > game.camX) game.camX = Math.min(target, maxCam);
+  if (game.camX < 0) game.camX = 0;
+}
+
+// ---- morte ----
+function killPlayer() {
+  if (game.state !== 'play') return;
+  game.state = 'dying';
+  game.stateTimer = 0;
+  player.vy = -7; player.vx = 0;
+  audio.stopMusic();
+  audio.sfx.death();
+  buzz(120);
+}
+function updateDying() {
+  game.stateTimer++;
+  if (game.stateTimer > 25) {
+    player.vy += 0.35;
+    player.y += player.vy;
+  }
+  updateParticles();
+  if (game.stateTimer > 210 || player.y > VIEW_H + 80) {
+    game.lives--;
+    if (game.lives <= 0) { game.state = 'over'; game.stateTimer = 0; audio.stopMusic(); }
+    else {
+      const hurry = level.hurry;
+      resetLevel();
+      game.state = 'play';
+      audio.playMusic('over', hurry ? 1.35 : 1);
+    }
+  }
+}
+
+// ---- sequência final: mastro -> castelo -> fogos ----
+function startClear() {
+  const f = level.flag;
+  game.state = 'clear';
+  const d = player.y - f.topTy * TILE;
+  const bonus = d < 24 ? 5000 : d < 48 ? 2000 : d < 80 ? 1000 : d < 112 ? 400 : 200;
+  addScore(bonus);
+  addPopup(f.tx * TILE - 12, player.y - 10, String(bonus));
+  player.x = f.tx * TILE - 4;
+  player.vx = 0; player.vy = 0; player.dir = 1; player.skidding = false;
+  clearSeq = { phase: 'slide', t: 0, fw: 0, clothY: player.y + 2 };
+  audio.stopMusic();
+  audio.sfx.flag();
+  buzz(30);
+  input.jumpPressed = false;
+}
+function updateClear() {
+  const p = player, c = clearSeq, f = level.flag;
+  c.t++;
+  if (c.phase === 'slide') {
+    p.y += 2.4;
+    c.clothY = p.y + 2;
+    const bottom = f.baseTy * TILE - p.h;
+    if (p.y >= bottom) {
+      p.y = bottom;
+      c.phase = 'walk'; c.t = 0;
+      audio.sfx.clear();
+    }
+  } else if (c.phase === 'walk') {
+    p.x += 1.1; p.animT += 1.1; p.dir = 1;
+    const doorX = (level.castle.tx + 2) * TILE - 4;
+    if (p.x >= doorX) { p.hidden = true; c.phase = 'fw'; c.t = 0; }
+  } else if (c.phase === 'fw') {
+    if (c.t % 50 === 0 && c.fw < 6) {
+      c.fw++;
+      audio.sfx.fireworks();
+      particles.push({
+        type: 'fw', x: game.camX + 50 + ((c.fw * 47) % 150), y: 36 + ((c.fw * 31) % 50),
+        t: 0, color: ['#fcfcfc', '#f8d800', '#f87858'][c.fw % 3]
+      });
+    }
+    if (c.t > 420) { game.state = 'title'; audio.stopMusic(); }
+  }
+  updateCamera();
+  updateParticles();
+}
+
+// ---- inimigos ----
+function updateEnemies() {
+  for (const e of enemies) {
+    if (!e.active) {
+      if (e.x < game.camX + VIEW_W + 32) e.active = true;
+      else continue;
+    }
+    e.t++;
+    if (e.type === 'plant') { updatePlant(e); continue; }
+    if (e.state === 'flat') { if (e.flatEnd && e.t > e.flatEnd) e.remove = true; continue; }
+    if (e.state === 'flip') {
+      e.vy += EPHYS.grav; e.x += e.vx; e.y += e.vy;
+      if (e.y > VIEW_H + 40) e.remove = true;
+      continue;
+    }
+    e.vy += EPHYS.grav;
+    if (e.vy > 7) e.vy = 7;
+    moveEntityY(e);
+    if (e.vx !== 0 && moveEntityX(e)) e.vx = -e.vx;
+    if (e.y > VIEW_H + 40) e.remove = true;
+    e.animT += Math.abs(e.vx);
+    if (e.type === 'koopa' && e.state === 'shell' && e.t > e.shellEnd) {
+      e.state = 'walk'; e.vx = -EPHYS.walk; e.h = 20; e.y -= 8;
+    }
+  }
+  enemies = enemies.filter(e => !e.remove);
+}
+function updatePlant(e) {
+  const p = player;
+  const near = Math.abs(p.x + p.w / 2 - (e.x + 8)) < 40;
+  if (e.state === 'hidden') {
+    e.offset = 0;
+    if (e.t > 90 && !near) { e.state = 'rise'; e.t = 0; }
+  } else if (e.state === 'rise') {
+    e.offset = Math.min(24, e.offset + 0.4);
+    if (e.offset >= 24) { e.state = 'out'; e.t = 0; }
+  } else if (e.state === 'out') {
+    if (e.t > 90) { e.state = 'sink'; e.t = 0; }
+  } else if (e.state === 'sink') {
+    e.offset = Math.max(0, e.offset - 0.4);
+    if (e.offset <= 0) { e.state = 'hidden'; e.t = 0; }
+  }
+  e.h = Math.max(0, e.offset - 6);
+  e.y = e.pipeTopY - e.offset;
+}
+
+// ---- itens ----
+function updateItems() {
+  for (const it of items) {
+    it.t++;
+    if (it.rise > 0) {
+      it.rise -= 0.5; it.y -= 0.5;
+      if (it.rise <= 0 && (it.kind === 'mushroom' || it.kind === '1up' || it.kind === 'star'))
+        it.vx = (player.x < it.x ? 1 : -1) * (it.kind === 'star' ? 1.4 : EPHYS.item);
+      continue;
+    }
+    if (it.kind === 'flower') continue;
+    it.vy += EPHYS.grav;
+    if (it.vy > 7) it.vy = 7;
+    const r = moveEntityY(it);
+    if (r === 1 && it.kind === 'star') it.vy = -4.5;
+    if (moveEntityX(it)) it.vx = -it.vx;
+    if (it.y > VIEW_H + 40) it.remove = true;
+  }
+  items = items.filter(i => !i.remove);
+}
+function playerVsItems() {
+  const p = player;
+  for (const it of items) {
+    if (it.remove || it.rise > 4) continue;
+    if (!overlap(p, it)) continue;
+    it.remove = true;
+    if (it.kind === 'mushroom') {
+      if (!p.big) growPlayer();
+      addScore(1000); addPopup(it.x, it.y - 8, '1000');
+      audio.sfx.powerup(); buzz(40);
+    } else if (it.kind === 'flower') {
+      if (!p.big) growPlayer();
+      p.fire = true;
+      addScore(1000); addPopup(it.x, it.y - 8, '1000');
+      audio.sfx.powerup(); buzz(40);
+    } else if (it.kind === '1up') {
+      game.lives++;
+      addPopup(it.x, it.y - 8, '1UP');
+      audio.sfx.oneup();
+    } else if (it.kind === 'star') {
+      p.star = STAR_FRAMES;
+      addScore(1000); addPopup(it.x, it.y - 8, '1000');
+      audio.playMusic('star');
+      audio.sfx.powerup(); buzz(40);
+    }
+  }
+}
+function growPlayer() {
+  const p = player;
+  p.big = true;
+  p.y -= 12; p.h = 26;
+  p.growT = 30;
+  p.invuln = Math.max(p.invuln, 40);
+}
+
+// ---- bolas de fogo ----
+function updateFireballs() {
+  for (const f of fireballs) {
+    f.t++;
+    f.vy += EPHYS.fireGrav;
+    if (f.vy > 6) f.vy = 6;
+    if (moveEntityX(f)) { f.remove = true; puff(f.x, f.y); continue; }
+    const r = moveEntityY(f);
+    if (r === 1) f.vy = -EPHYS.fireBounce;
+    else if (r === -1) f.vy = 1;
+    if (f.x < game.camX - 16 || f.x > game.camX + VIEW_W + 16 || f.y > VIEW_H + 16 || f.t > 240) f.remove = true;
+  }
+  fireballs = fireballs.filter(f => !f.remove);
+}
+function puff(x, y) { particles.push({ type: 'dust', x, y, vx: 0, vy: -0.2, t: 0 }); }
+
+// ---- interações entidade-entidade ----
+function bounce() {
+  player.vy = input.jump ? -6.5 : -4;
+  player.onGround = false;
+}
+function flipKill(e, pts) {
+  e.state = 'flip';
+  e.vy = -4.5;
+  e.vx = Math.random() < 0.5 ? -1 : 1;
+  addScore(pts);
+  addPopup(e.x, e.y - 10, String(pts));
+  audio.sfx.kick();
+}
+function damagePlayer() {
+  const p = player;
+  if (game.state !== 'play' || p.invuln > 0 || p.star > 0 || p.growT > 0) return;
+  if (p.fire) { p.fire = false; p.invuln = 120; audio.sfx.powerdown(); }
+  else if (p.big) {
+    p.big = false; p.h = 14; p.y += 12;
+    p.invuln = 120;
+    audio.sfx.powerdown(); buzz(60);
+  } else killPlayer();
+}
+function playerVsEnemies() {
+  const p = player;
+  for (const e of enemies) {
+    if (e.remove || e.state === 'flat' || e.state === 'flip') continue;
+    const box = e.type === 'plant'
+      ? { x: e.x + 2, y: e.y, w: 12, h: e.h }
+      : e;
+    if (e.type === 'plant' && e.h <= 4) continue;
+    if (!overlap(p, box)) continue;
+    if (p.star > 0) { flipKill(e, 200); continue; }
+    const stomp = p.vy > 0 && (p.y + p.h - box.y) < 12;
+    if (e.type === 'plant') { damagePlayer(); continue; }
+    if (stomp) {
+      if (e.type === 'goomba') {
+        e.state = 'flat'; e.t = 0; e.flatEnd = 30;
+        addScore(100); addPopup(e.x, e.y - 10, '100');
+        audio.sfx.stomp(); bounce();
+      } else {
+        if (e.state === 'walk') {
+          e.state = 'shell'; e.vx = 0; e.h = 12; e.y += 8;
+          e.t = 0; e.shellEnd = 360;
+          addScore(100); addPopup(e.x, e.y - 10, '100');
+          audio.sfx.stomp(); bounce();
+        } else if (e.state === 'shell') {
+          e.state = 'slide'; e.vx = (p.x < e.x ? 1 : -1) * EPHYS.shell;
+          audio.sfx.kick();
+        } else {
+          e.state = 'shell'; e.vx = 0; e.t = 0; e.shellEnd = 360;
+          audio.sfx.stomp(); bounce();
+        }
+      }
+    } else {
+      if (e.type === 'koopa' && e.state === 'shell') {
+        e.state = 'slide'; e.vx = (p.x < e.x ? 1 : -1) * EPHYS.shell;
+        audio.sfx.kick();
+      } else damagePlayer();
+    }
+  }
+}
+function shellVsEnemies() {
+  for (const s of enemies) {
+    if (s.type !== 'koopa' || s.state !== 'slide') continue;
+    for (const e of enemies) {
+      if (e === s || e.remove || e.state === 'flat' || e.state === 'flip') continue;
+      if (e.type === 'plant') continue;
+      if (overlap(s, e)) flipKill(e, 200);
+    }
+  }
+}
+function fireballsVsEnemies() {
+  for (const f of fireballs) {
+    if (f.remove) continue;
+    for (const e of enemies) {
+      if (e.remove || e.state === 'flat' || e.state === 'flip') continue;
+      const box = e.type === 'plant' ? { x: e.x + 2, y: e.y, w: 12, h: e.h } : e;
+      if (e.type === 'plant' && e.h <= 4) continue;
+      if (overlap(f, box)) {
+        f.remove = true;
+        flipKill(e, e.type === 'koopa' ? 200 : 100);
+        puff(f.x, f.y);
+        break;
+      }
+    }
+  }
+}
+
+// ---- partículas e popups ----
+function updateParticles() {
+  for (const pt of particles) {
+    pt.t++;
+    if (pt.type === 'coin') { pt.vy += 0.35; pt.y += pt.vy; if (pt.t > 34) pt.remove = true; }
+    else if (pt.type === 'frag') { pt.vy += 0.3; pt.x += pt.vx; pt.y += pt.vy; if (pt.y > VIEW_H + 20) pt.remove = true; }
+    else if (pt.type === 'dust') { pt.y += pt.vy; if (pt.t > 14) pt.remove = true; }
+    else if (pt.type === 'spark') { pt.vy += 0.2; pt.y += pt.vy; if (pt.t > 20) pt.remove = true; }
+    else if (pt.type === 'fw') { pt.vy += 0.05; pt.y += pt.vy; if (pt.t > 45) pt.remove = true; }
+  }
+  particles = particles.filter(p => !p.remove);
+  for (const pp of popups) { pp.t++; pp.y -= 0.5; }
+  popups = popups.filter(p => p.t < 50);
+}
+
+// ---- timer da fase ----
+function updateTimer() {
+  level.timeAcc++;
+  if (level.timeAcc >= TIME_RATE) {
+    level.timeAcc = 0;
+    level.time--;
+    if (level.time === HURRY_TIME && !level.hurry) {
+      level.hurry = true;
+      audio.sfx.hurry();
+      if (player.star <= 0) audio.playMusic('over', 1.35);
+    }
+    if (level.time <= 0) { level.time = 0; killPlayer(); }
+  }
+}
+
+function updatePlay() {
+  updatePlayer();
+  if (game.state !== 'play') return;
+  updateEnemies();
+  updateItems();
+  updateFireballs();
+  playerVsEnemies();
+  shellVsEnemies();
+  fireballsVsEnemies();
+  playerVsItems();
+  updateParticles();
+  updateTimer();
+}
+
+/* ============================================================
+   9. RENDERIZAÇÃO — mundo, HUD e telas
+   ============================================================ */
+function drawCloud(g, x, y, big) {
+  g.fillStyle = '#fcfcfc';
+  const w = big ? 48 : 32;
+  g.fillRect(x + 6, y, w - 12, 6);
+  g.fillRect(x, y + 6, w, 10);
+  g.fillRect(x + (big ? 14 : 8), y - 6, big ? 20 : 14, 8);
+  g.fillStyle = '#d8e8fc';
+  g.fillRect(x, y + 13, w, 3);
+}
+function drawBush(g, x, wTiles) {
+  g.fillStyle = '#00a800';
+  const w = wTiles * 16;
+  g.fillRect(x + 4, 196, w - 8, 12);
+  for (let i = 0; i < wTiles; i++) g.fillRect(x + i * 16 + 2, 190, 12, 8);
+  g.fillStyle = '#80d010';
+  g.fillRect(x + 6, 192, 6, 3);
+  g.fillRect(x + 6 + (w - 16), 192, 6, 3);
+}
+function drawHill(g, x, big) {
+  const h = big ? 5 : 3;             // degraus de 8px
+  g.fillStyle = '#00a800';
+  for (let i = 0; i < h; i++) {
+    const w = (i + 1) * 24;
+    g.fillRect(x + 24 * h / 2 - w / 2, 208 - (i + 1) * 8, w, 8);
+  }
+  g.fillStyle = '#005c00';
+  g.fillRect(x + 24 * h / 2 - 6, 208 - 16, 3, 3);
+  g.fillRect(x + 24 * h / 2 + 4, 208 - 16, 3, 3);
+  g.fillRect(x + 24 * h / 2 - 1, 208 - 22, 3, 3);
+}
+function drawPipe(g, cam, p) {
+  const px = p.tx * TILE - cam, py = p.ty * TILE, hpx = p.h * TILE;
+  if (px < -40 || px > VIEW_W + 40) return;
+  g.fillStyle = PAL.black;
+  g.fillRect(px - 1, py, 34, hpx);
+  g.fillStyle = PAL.pipe1;
+  g.fillRect(px, py, 32, hpx);
+  g.fillStyle = PAL.pipe2;
+  g.fillRect(px + 3, py, 5, hpx);
+  g.fillRect(px + 22, py, 5, hpx);
+  g.fillStyle = PAL.pipe3;
+  g.fillRect(px + 27, py, 4, hpx);
+  g.fillRect(px + 12, py, 3, hpx);
+  // boca do cano
+  g.fillStyle = PAL.black;
+  g.fillRect(px - 3, py - 1, 38, 12);
+  g.fillStyle = PAL.pipe1;
+  g.fillRect(px - 2, py, 36, 10);
+  g.fillStyle = PAL.pipe2;
+  g.fillRect(px + 2, py + 2, 7, 6);
+  g.fillStyle = PAL.pipe3;
+  g.fillRect(px + 31, py + 2, 3, 6);
+  g.fillRect(px - 2, py + 8, 36, 2);
+}
+function drawCastle(g, cam) {
+  if (!level.castle) return;
+  const px = level.castle.tx * TILE - cam, py = level.castle.ty * TILE;
+  if (px < -100 || px > VIEW_W) return;
+  const c = PAL.castle, d = PAL.castleD, k = PAL.black;
+  g.fillStyle = c;
+  g.fillRect(px, py + 16, 80, 64);            // corpo
+  g.fillRect(px + 16, py, 48, 16);            // torre
+  g.fillStyle = c;
+  for (let i = 0; i < 5; i++) g.fillRect(px + i * 16 + 2, py + 8, 8, 8);   // ameias corpo
+  for (let i = 0; i < 3; i++) g.fillRect(px + 18 + i * 16, py - 6, 8, 8);  // ameias torre
+  g.fillStyle = d;
+  for (let yy = py + 24; yy < py + 80; yy += 8) g.fillRect(px, yy, 80, 1);
+  for (let yy = py + 8; yy < py + 16; yy += 8) g.fillRect(px + 16, yy, 48, 1);
+  g.fillStyle = k;
+  g.fillRect(px + 32, py + 48, 16, 32);       // porta
+  g.fillRect(px + 34, py + 44, 12, 6);
+  g.fillRect(px + 8, py + 24, 8, 10);         // janelas
+  g.fillRect(px + 64, py + 24, 8, 10);
+}
+function drawFlag(g, cam) {
+  if (!level.flag) return;
+  const f = level.flag;
+  const fx = f.tx * TILE + 7 - cam;
+  if (fx < -20 || fx > VIEW_W + 20) return;
+  const topY = f.topTy * TILE;
+  const botY = f.baseTy * TILE + 16;
+  g.fillStyle = PAL.pole;
+  g.fillRect(fx, topY, 2, botY - topY);
+  g.fillStyle = '#fcfcfc';
+  g.fillRect(fx - 1, topY - 4, 4, 4);
+  let clothY = topY + 4;
+  if (clearSeq && clearSeq.clothY !== undefined) clothY = clearSeq.clothY;
+  g.fillStyle = '#00a800';
+  for (let i = 0; i < 8; i++) g.fillRect(fx - (8 - i), clothY + i, 8 - i, 1);
+}
+function drawTiles(g, cam) {
+  const tx0 = Math.max(0, Math.floor(cam / TILE)), tx1 = Math.min(level.w - 1, tx0 + 17);
+  const qFrame = [0, 1, 2, 1][(game.frame >> 4) % 4];
+  const coinFrame = (game.frame >> 3) % 4;
+  for (let ty = 0; ty < level.h; ty++) {
+    for (let tx = tx0; tx <= tx1; tx++) {
+      const id = level.tiles[ty][tx];
+      if (id === T_EMPTY) continue;
+      let dy = 0;
+      for (const b of level.bumps)
+        if (b.tx === tx && b.ty === ty) { dy = -(6 - Math.abs(b.t - 6)); break; }
+      const bx = tx * TILE - cam, by = ty * TILE + dy;
+      if (id === T_GROUND) g.drawImage(SPR.ground, bx, by);
+      else if (id === T_BRICK) g.drawImage(SPR.brick, bx, by);
+      else if (id === T_QCOIN || id === T_QPOWER || id === T_QSTAR || id === T_Q1UP) g.drawImage(SPR.q[qFrame], bx, by);
+      else if (id === T_USED) g.drawImage(SPR.used, bx, by);
+      else if (id === T_SOLID) g.drawImage(SPR.solid, bx, by);
+      else if (id === T_COIN) g.drawImage(SPR.coin[coinFrame], bx, by);
+    }
+  }
+  for (const b of level.bumps) b.t--;
+  level.bumps = level.bumps.filter(b => b.t > 0);
+}
+function drawSpriteVFlip(g, spr, x, y) {
+  g.save();
+  g.translate(Math.round(x), Math.round(y) + spr.height);
+  g.scale(1, -1);
+  g.drawImage(spr, 0, 0);
+  g.restore();
+}
+function drawEnemies(g, cam) {
+  for (const e of enemies) {
+    if (e.type === 'plant') continue;   // desenhada antes dos canos
+    const ex = e.x - cam;
+    if (ex < -24 || ex > VIEW_W + 24) continue;
+    if (e.type === 'goomba') {
+      if (e.state === 'flat') drawSprite(g, SPR.goombaFlat, ex - 1, e.y + e.h - 8);
+      else {
+        const spr = SPR.goomba[(e.animT >> 4) % 2];
+        if (e.state === 'flip') drawSpriteVFlip(g, spr, ex - 1, e.y - 2);
+        else drawSprite(g, spr, ex - 1, e.y - 2);
+      }
+    } else {
+      if (e.state === 'walk') {
+        const spr = SPR.koopa[(e.animT >> 4) % 2];
+        if (e.state === 'flip') drawSpriteVFlip(g, spr, ex - 1, e.y + e.h - 24);
+        else drawSprite(g, spr, ex - 1, e.y + e.h - 24, e.vx > 0);
+      } else {
+        const spr = SPR.shell;
+        if (e.state === 'flip') drawSpriteVFlip(g, spr, ex - 1, e.y + e.h - 12);
+        else drawSprite(g, spr, ex - 1, e.y + e.h - 12);
+      }
+    }
+  }
+}
+function drawPlants(g, cam) {
+  for (const e of enemies) {
+    if (e.type !== 'plant' || e.offset <= 0) continue;
+    const spr = SPR.plant[(game.frame >> 4) % 2];
+    drawSprite(g, spr, e.x - cam, e.pipeTopY - e.offset);
+  }
+}
+function drawItems(g, cam) {
+  for (const it of items) {
+    const ix = it.x - cam;
+    if (ix < -24 || ix > VIEW_W + 24) continue;
+    const spr = it.kind === 'mushroom' ? SPR.mushroom
+      : it.kind === '1up' ? SPR.oneup
+      : it.kind === 'flower' ? SPR.flower : SPR.star;
+    drawSprite(g, spr, ix, it.y);
+  }
+}
+function drawFireballs(g, cam) {
+  for (const f of fireballs) {
+    const flick = (game.frame >> 2) % 2;
+    g.fillStyle = flick ? '#f83800' : '#f8d800';
+    g.fillRect(Math.round(f.x - cam), Math.round(f.y), 8, 8);
+    g.fillStyle = '#fcfcfc';
+    g.fillRect(Math.round(f.x - cam) + 2, Math.round(f.y) + 2, 3, 3);
+  }
+}
+function drawPlayer(g, cam) {
+  const p = player;
+  if (!p || p.hidden) return;
+  if (p.invuln > 0 && game.state === 'play' && (game.frame % 4) < 2) return;
+  const set = game.state === 'dying' ? SPR.hero.s : heroSet();
+  let spr;
+  if (game.state === 'dying') spr = set.dead;
+  else if (clearSeq && clearSeq.phase === 'slide') spr = set.jump;
+  else if (!p.onGround) spr = set.jump;
+  else if (p.skidding) spr = set.walk1;
+  else if (Math.abs(p.vx) > 0.2) spr = [set.walk1, set.idle, set.walk2][(p.animT >> 3) % 3];
+  else spr = set.idle;
+  drawSprite(g, spr, p.x - 2 - cam, p.y + p.h - spr.height, p.dir < 0);
+}
+function drawParticles(g, cam) {
+  for (const pt of particles) {
+    const px = pt.x - cam;
+    if (pt.type === 'coin') drawSprite(g, SPR.coin[(game.frame >> 2) % 4], px, pt.y);
+    else if (pt.type === 'frag') {
+      g.fillStyle = (pt.t >> 2) % 2 ? PAL.brick1 : PAL.brick2;
+      g.fillRect(Math.round(px) - 3, Math.round(pt.y) - 3, 6, 6);
+    } else if (pt.type === 'dust') {
+      g.fillStyle = 'rgba(252,252,252,0.7)';
+      const s = 2 + (pt.t >> 2);
+      g.fillRect(Math.round(px) - s / 2, Math.round(pt.y) - s / 2, s, s);
+    } else if (pt.type === 'spark') {
+      g.fillStyle = (pt.t >> 1) % 2 ? '#f8d800' : '#fcfcfc';
+      g.fillRect(Math.round(px), Math.round(pt.y), 3, 3);
+    } else if (pt.type === 'fw') {
+      const r = pt.t * 1.4;
+      g.fillStyle = pt.color;
+      for (let a = 0; a < 8; a++) {
+        const ang = a * Math.PI / 4;
+        g.fillRect(Math.round(px + Math.cos(ang) * r), Math.round(pt.y + Math.sin(ang) * r), 3, 3);
+      }
+    }
+  }
+  for (const pp of popups) drawText(g, pp.txt, Math.round(pp.x - cam), Math.round(pp.y), '#fcfcfc');
+}
+function drawWorld(g) {
+  const cam = Math.floor(game.camX);
+  g.fillStyle = PAL.sky;
+  g.fillRect(0, 0, VIEW_W, VIEW_H);
+  for (const cl of decor.clouds) {
+    const cx = cl.x - cam * 0.5;
+    if (cx > -60 && cx < VIEW_W + 10) drawCloud(g, ((cx % (VIEW_W + 80)) + VIEW_W + 80) % (VIEW_W + 80) - 40, cl.y, cl.big);
+  }
+  for (const hl of decor.hills) {
+    const hx = hl.x - cam;
+    if (hx > -140 && hx < VIEW_W + 20) drawHill(g, hx, hl.big);
+  }
+  for (const bu of decor.bushes) {
+    const bx = bu.x - cam;
+    if (bx > -80 && bx < VIEW_W + 10) drawBush(g, bx, bu.w);
+  }
+  drawCastle(g, cam);
+  drawFlag(g, cam);
+  drawPlants(g, cam);
+  for (const p of level.pipes) drawPipe(g, cam, p);
+  drawTiles(g, cam);
+  drawItems(g, cam);
+  drawEnemies(g, cam);
+  drawFireballs(g, cam);
+  drawPlayer(g, cam);
+  drawParticles(g, cam);
+}
+
+// ---- HUD ----
+function pad0(n, w) { return String(Math.max(0, Math.floor(n))).padStart(w, '0'); }
+function drawHUD(g) {
+  drawText(g, 'SCORE', 8, 6, '#fcfcfc');
+  drawText(g, pad0(game.score, 6), 8, 16, '#fcfcfc');
+  g.drawImage(SPR.coin[(game.frame >> 3) % 4], 86, 14, 8, 8);
+  drawText(g, '×' + pad0(game.coins, 2), 96, 16, '#fcfcfc');
+  drawText(g, 'LIVES', 128, 6, '#fcfcfc');
+  drawText(g, '×' + pad0(game.lives, 2), 134, 16, '#fcfcfc');
+  drawText(g, 'WORLD', 168, 6, '#fcfcfc');
+  drawText(g, '1-1', 174, 16, '#fcfcfc');
+  drawText(g, 'TIME', 214, 6, '#fcfcfc');
+  drawText(g, pad0(level.time, 3), 217, 16, '#fcfcfc');
+}
+
+// ---- Telas ----
+function drawTitle(g) {
+  g.fillStyle = PAL.sky;
+  g.fillRect(0, 0, VIEW_W, VIEW_H);
+  drawCloud(g, 24, 30, true);
+  drawCloud(g, 170, 46, false);
+  drawCloud(g, 90, 22, false);
+  drawHill(g, 10, true);
+  drawBush(g, 150, 3);
+  for (let x = 0; x < VIEW_W; x += TILE) {
+    g.drawImage(SPR.ground, x, 208);
+    g.drawImage(SPR.ground, x, 224);
+  }
+  // logo com sombra
+  drawTextCenter(g, 'SUPER', 52, PAL.black, 4);
+  drawTextCenter(g, 'SUPER', 50, '#fcfcfc', 4);
+  drawTextCenter(g, 'AVENTURA', 92, PAL.black, 3);
+  drawTextCenter(g, 'AVENTURA', 90, '#f8d800', 3);
+  g.drawImage(SPR.hero.b.idle, 120, 178);
+  if ((game.frame >> 5) % 2 === 0)
+    drawTextCenter(g, 'TOQUE PARA JOGAR', 132, '#fcfcfc', 1);
+  else
+    drawTextCenter(g, 'PRESSIONE START', 132, '#fcfcfc', 1);
+  drawTextCenter(g, 'TOP ' + pad0(game.topScore, 6), 152, '#fcfcfc', 1);
+  drawTextCenter(g, '© 2025 JOGO ORIGINAL 8-BIT', 188, '#f8d800', 1);
+}
+function drawPause(g) {
+  g.fillStyle = 'rgba(0,0,0,0.55)';
+  g.fillRect(0, 0, VIEW_W, VIEW_H);
+  drawTextCenter(g, 'PAUSA', 110, '#fcfcfc', 2);
+  drawTextCenter(g, 'P PARA CONTINUAR', 136, '#fcfcfc', 1);
+}
+function drawGameOver(g) {
+  g.fillStyle = '#000000';
+  g.fillRect(0, 0, VIEW_W, VIEW_H);
+  drawTextCenter(g, 'GAME OVER', 104, '#fcfcfc', 2);
+  drawTextCenter(g, 'SCORE ' + pad0(game.score, 6), 136, '#fcfcfc', 1);
+}
+
+function render() {
+  if (game.state === 'title') {
+    drawTitle(ctx);
+  } else {
+    drawWorld(ctx);
+    drawHUD(ctx);
+    if (game.state === 'pause') drawPause(ctx);
+    if (game.state === 'over') drawGameOver(ctx);
+    if (game.state === 'clear' && clearSeq && clearSeq.phase === 'fw' && clearSeq.t > 120)
+      drawTextCenter(ctx, 'COURSE CLEAR!', 96, '#fcfcfc', 2);
+  }
+  dctx.imageSmoothingEnabled = false;
+  dctx.drawImage(screenCv, 0, 0, dispCv.width, dispCv.height);
+}
+
+/* ============================================================
+   10. LOOP PRINCIPAL — timestep fixo de 60 FPS
+   ============================================================ */
+function tick() {
+  game.frame++;
+  audio.updateMusic();
+  if (game.state === 'title') {
+    if (input.startPressed || input.jumpPressed) {
+      input.jumpPressed = false;
+      startGame();
+    }
+  } else if (game.state === 'play') {
+    if (input.pausePressed) { game.state = 'pause'; audio.pauseMusic(); }
+    else updatePlay();
+  } else if (game.state === 'pause') {
+    if (input.pausePressed || input.startPressed) { game.state = 'play'; audio.resumeMusic(); }
+  } else if (game.state === 'dying') {
+    updateDying();
+  } else if (game.state === 'clear') {
+    updateClear();
+  } else if (game.state === 'over') {
+    game.stateTimer++;
+    if (game.stateTimer > 240 || input.startPressed) game.state = 'title';
+  }
+  input.startPressed = false;
+  input.pausePressed = false;
+}
+
+buildSprites();
+buildDecor();
+
+let lastT = 0, acc = 0;
+function loop(t) {
+  requestAnimationFrame(loop);
+  if (!lastT) lastT = t;
+  let dt = (t - lastT) / 1000;
+  lastT = t;
+  if (dt > 0.25) dt = 0.25;
+  acc += dt;
+  let guard = 0;
+  while (acc >= STEP && guard++ < 6) { tick(); acc -= STEP; }
+  render();
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
